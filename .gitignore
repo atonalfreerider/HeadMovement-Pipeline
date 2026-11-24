@@ -13,6 +13,7 @@
 
 **/__pycache__/
 *.pyc
+*.egg-info/
 
 /atlas_bridge/sessions/*/work/
 
@@ -113,3 +114,7 @@
 
 # E1 shadow takes of larissa_kadu_38 (dancecap.phone_subsets makes them; their work dirs are ignored too)
 dancecap/takes/larissa_kadu_38_e1?.toml
+.venv/
+venv/
+__pycache__/
+*.egg-info/
