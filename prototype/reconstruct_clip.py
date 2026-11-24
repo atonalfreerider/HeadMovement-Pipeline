@@ -39,6 +39,14 @@ def to_local_camera(global_c,s,r,t):
     return c
 
 
+_PLY_NAMES = (
+    'x', 'y', 'z', 'nx', 'ny', 'nz', 'f_dc_0', 'f_dc_1', 'f_dc_2', 'opacity',
+    'scale_0', 'scale_1', 'scale_2', 'rot_0', 'rot_1', 'rot_2', 'rot_3',
+)
+_PLY_DTYPE = np.dtype([(k, '<f4') for k in _PLY_NAMES])
+_PLY_PROPS_HEADER = ''.join(f'property float {k}\n' for k in _PLY_NAMES) + 'end_header\n'
+
+
 def save_ply(path,gs,transformed,s,r,t,max_points=120000):
     xyz=transformed['means'][0].cpu().numpy()
     op=transformed['opacities'][0].cpu().numpy()
@@ -52,17 +60,16 @@ def save_ply(path,gs,transformed,s,r,t,max_points=120000):
     qr=Rotation.from_matrix(r)*Rotation.from_quat(quat[:,[1,2,3,0]])
     quat=qr.as_quat()[:,[3,0,1,2]]
     dc=gs.harmonics[0,keep,:,0].cpu().numpy()
-    names=['x','y','z','nx','ny','nz','f_dc_0','f_dc_1','f_dc_2','opacity',
-           'scale_0','scale_1','scale_2','rot_0','rot_1','rot_2','rot_3']
-    data=np.zeros(len(keep),dtype=[(k,'<f4') for k in names])
-    for j,k in enumerate(['x','y','z']): data[k]=xyz[:,j]
+    data=np.zeros(len(keep),dtype=_PLY_DTYPE)
+    data['x'],data['y'],data['z']=xyz[:,0],xyz[:,1],xyz[:,2]
+    log_scale=np.log(scale)
     for j in range(3):
         data[f'f_dc_{j}']=dc[:,j]
-        data[f'scale_{j}']=np.log(scale[:,j])
+        data[f'scale_{j}']=log_scale[:,j]
     for j in range(4): data[f'rot_{j}']=quat[:,j]
     alpha=np.clip(op[keep],1e-6,1-1e-6)
     data['opacity']=np.log(alpha/(1-alpha))
-    header='ply\nformat binary_little_endian 1.0\n'+f'element vertex {len(data)}\n'+''.join(f'property float {k}\n' for k in names)+'end_header\n'
+    header=f'ply\nformat binary_little_endian 1.0\nelement vertex {len(data)}\n{_PLY_PROPS_HEADER}'
     with path.open('wb') as f:
         f.write(header.encode()); f.write(data.tobytes())
 
@@ -84,11 +91,14 @@ def main():
     for cam in (1,2):
         cap=cv2.VideoCapture(str(ROOT/f'carlos-aline-spin/carlos-aline-spin-cam{cam}.mp4'))
         frames=[]
-        for i in range(a.limit):
-            ok,im=cap.read()
-            if not ok: raise RuntimeError(f'cam{cam} ended at {i}')
-            frames.append(cv2.cvtColor(cv2.resize(im,(a.width,a.height)),cv2.COLOR_BGR2RGB))
-        cap.release(); videos.append(frames)
+        try:
+            for i in range(a.limit):
+                ok,im=cap.read()
+                if not ok: raise RuntimeError(f'cam{cam} ended at {i}')
+                frames.append(cv2.cvtColor(cv2.resize(im,(a.width,a.height)),cv2.COLOR_BGR2RGB))
+        finally:
+            cap.release()
+        videos.append(frames)
     print('Loading model',flush=True)
     model=NoPo4D.from_pretrained(str(ROOT/'external/checkpoints/nopo4d')).cuda().eval()
     model.decoder.chunk_size=1
@@ -114,9 +124,11 @@ def main():
                 ref=c.copy()
                 targets=np.stack([c[0],between(*c),c[1]])
                 target_k=np.stack([k[0],(k[0]+k[1])/2,k[1]])
+                target_k_t=torch.as_tensor(target_k,device='cuda')
                 np.savez(a.out/'fixed_cameras.npz',c2w=targets,intrinsics=target_k)
             s,r,t=align_cameras(c,ref)
             local=np.stack([to_local_camera(v,s,r,t) for v in targets])
+            local_t=torch.as_tensor(local,device='cuda')
             rotation_error=float(Rotation.from_matrix(ref[1,:3,:3].T@r@c[1,:3,:3]).magnitude()*180/np.pi)
             baseline=np.linalg.norm(ref[1,:3,3]-ref[0,:3,3])
             centre_error=float(np.linalg.norm(s*r@c[1,:3,3]+t-ref[1,:3,3])/baseline)
@@ -128,9 +140,7 @@ def main():
                 save_ply(a.out/f'splats/frame_{idx:05}.ply',gs,transformed,s,r,t)
                 if not a.no_render:
                     for v in range(3):
-                        out=model.render(gs,torch.tensor(local[v:v+1][None],device='cuda'),
-                                         torch.tensor(target_k[v:v+1][None],device='cuda'),
-                                         (a.height,a.width),timestamp)
+                        out=model.render(gs,local_t[v:v+1][None],target_k_t[v:v+1][None],(a.height,a.width),timestamp)
                         im=out.color[0,0].clamp(0,1).permute(1,2,0).cpu().numpy()
                         Image.fromarray((im*255).astype('uint8')).save(a.out/f'renders/view{v}/frame_{idx:05}.png')
                         del out

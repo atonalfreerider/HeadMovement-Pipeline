@@ -137,7 +137,11 @@ def load_fits(take: str, work: Path) -> tuple[dict, dict]:
     sdir, src = resolve_smplx_dir(take)
     fits, info = {}, {"smplx_dir": sdir, "smplx_dir_source": src, "roles": {}}
     hf = work / "avatar" / "head_fix.npz"
-    fix = dict(np.load(hf)) if hf.exists() else None
+    if hf.exists():
+        with np.load(hf) as z:
+            fix = {k: z[k] for k in z.files}
+    else:
+        fix = None
     for r in ROLES:
         p = work / sdir / f"{r}.npz"
         with np.load(p, allow_pickle=True) as z:
@@ -183,7 +187,7 @@ def pose_fit(d: dict, ks: np.ndarray, device: str = "cpu") -> dict:
     z3 = np.zeros((len(d["t"]), 3))
     betas = torch.tensor(np.asarray(d["betas"], np.float64).reshape(-1)[:nb], dtype=torch.float32)[None].expand(T, -1)
     expr = f(d["expression"]) if "expression" in d else torch.zeros(T, ne)
-    with torch.no_grad():
+    with torch.inference_mode():
         o = m(betas=betas, expression=expr, global_orient=f(d["global_orient"]), body_pose=f(d["body_pose"]),
               jaw_pose=f(d.get("jaw_pose", z3)), leye_pose=f(d.get("leye_pose", z3)), reye_pose=f(d.get("reye_pose", z3)),
               left_hand_pose=f(d["left_hand_pose"]), right_hand_pose=f(d["right_hand_pose"]), transl=f(d["transl"]),

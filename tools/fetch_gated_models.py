@@ -46,6 +46,7 @@ ERROR_LINE = re.compile(r"(Error:[^<\r\n]{0,200})")
 TITLE = re.compile(r"<title>([^<]{0,120})</title>", re.IGNORECASE)
 NOISE = re.compile(r"<(script|style|head)\b.*?</(script|style|head)>", re.IGNORECASE | re.DOTALL)
 TAG = re.compile(r"<[^>]+>")
+_SITE_BY_HOST = {urllib.parse.urlparse(it["site"]).netloc.lower(): n for n, it in ITEMS.items()}
 
 
 def ask_login(item: dict, previous: tuple[str, str] | None) -> tuple[str, str] | None:
@@ -77,7 +78,7 @@ def read_login_file(path: Path) -> dict[str, tuple[str, str]]:
             user = line.split(":", 1)[1].strip()
         elif low.startswith(("http://", "https://")):
             host = urllib.parse.urlparse(line).netloc.lower()
-            site = next((n for n, it in ITEMS.items() if urllib.parse.urlparse(it["site"]).netloc == host), None)
+            site = _SITE_BY_HOST.get(host)
         elif site and user:
             logins[site] = (user, line)
             site = None
@@ -167,11 +168,12 @@ def download(item: dict, login: tuple[str, str], dest: Path) -> Path:
                     break
                 fh.write(chunk)
                 got += len(chunk)
-                if time.time() - last > 1.0:
-                    rate = (got - (have if resumed else 0)) / max(time.time() - t0, 1e-6) / 1e6
+                now = time.time()
+                if now - last > 1.0:
+                    rate = (got - (have if resumed else 0)) / max(now - t0, 1e-6) / 1e6
                     pct = f" {100 * got / size:5.1f} %" if size else ""
                     print(f"\r   {got / 1e6:8.1f} MB{pct}  {rate:5.1f} MB/s", end="", flush=True)
-                    last = time.time()
+                    last = now
     print(f"\r   {got / 1e6:8.1f} MB downloaded{' ' * 20}")
     if not zipfile.is_zipfile(part):  # decided by the bytes: the server labels the files text/html too
         data = part.read_bytes()[:20000]
@@ -188,11 +190,12 @@ def download(item: dict, login: tuple[str, str], dest: Path) -> Path:
 
 def unpack(zpath: Path, dest: Path) -> list[str]:
     with zipfile.ZipFile(zpath) as z:
-        bad = [n for n in z.namelist() if n.startswith(("/", "\\")) or ".." in Path(n).parts]
+        names = z.namelist()
+        bad = [n for n in names if n.startswith(("/", "\\")) or ".." in Path(n).parts]
         if bad:
             raise ValueError(f"refusing unsafe paths in {zpath.name}: {bad[:3]}")
         z.extractall(dest)
-        return [n for n in z.namelist() if not n.endswith("/")]
+        return [n for n in names if not n.endswith("/")]
 
 
 def record(name: str, item: dict, files: list[str], dest: Path) -> None:

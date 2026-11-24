@@ -43,9 +43,9 @@ def main():
     if F is None or inliers is None:
         raise RuntimeError('Feature geometry estimation failed')
     keep=inliers.ravel().astype(bool)
-    cams=np.load(a.run/'cameras.npz')
-    C0,C1=cams['extrinsic_c2w'][0,[0,n]]
-    K0,K1=cams['intrinsic'][0,[0,n]]
+    with np.load(a.run/'cameras.npz') as cams:
+        C0,C1=cams['extrinsic_c2w'][0,[0,n]]
+        K0,K1=cams['intrinsic'][0,[0,n]]
     relative=np.linalg.inv(C1)@C0
     t=relative[:3,3]
     skew=np.array([[0,-t[2],t[1]],[t[2],0,-t[0]],[-t[1],t[0],0]])

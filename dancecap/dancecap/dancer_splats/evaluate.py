@@ -46,7 +46,7 @@ def _lpips_score(net, pred: np.ndarray, gt: np.ndarray, sel: np.ndarray, device)
     import torch
     p = np.where(sel[..., None], pred, gt)
     t = lambda x: torch.as_tensor(x, dtype=torch.float32, device=device).permute(2, 0, 1)[None] * 2 - 1  # noqa: E731
-    with torch.no_grad():
+    with torch.inference_mode():
         return float(net(t(p), t(gt)).mean())
 
 
@@ -58,7 +58,7 @@ def masked_metrics_dev(render: np.ndarray, gt: np.ndarray, valid: np.ndarray, de
     mse = float(((render - gt) ** 2)[valid].mean())
     a = torch.as_tensor(render, dtype=torch.float32, device=device).permute(2, 0, 1)[None]
     b = torch.as_tensor(np.where(valid[..., None], gt, render), dtype=torch.float32, device=device).permute(2, 0, 1)[None]
-    with torch.no_grad():
+    with torch.inference_mode():
         s = ssim_map(a, b)[0].mean(0)
         ss = float(s[torch.as_tensor(valid, device=device)].mean())
     return {"psnr": float(-10 * math.log10(max(mse, 1e-10))), "ssim": ss}
@@ -96,7 +96,7 @@ def render_view(model: AGSModel, v: dict, by_cam: dict, sh_degree: int, groups=N
     """numpy renders of one view: rgb (colour transform of the view, black background), alpha, role alphas."""
     import torch
     _view_tensors(model, v)
-    with torch.no_grad():
+    with torch.inference_mode():
         Gs = model.gaussians(v["t"], groups=groups or tuple(model.groups))
         r = model.render(Gs, v, sh_degree)
         A, b = model.appearance_for(v, by_cam)
@@ -236,12 +236,27 @@ def _med(rows, key):
 def summarise(rows: list[dict]) -> dict:
     keys = sorted({k for r in rows for k in r if k.startswith(("splat_", "avatar_", "crop_")) or k == "ghost_frac"})
     out = {}
-    groups = {"heldout_cam": [r for r in rows if r["split"] == "test_cam"],
-              "heldout_time": [r for r in rows if r["split"] == "test_time"],
-              "train": [r for r in rows if r["split"] == "train"]}
-    for c in sorted({r["cam"] for r in rows}):  # per camera: unseen instants / in-sample views
-        groups[f"cam_{c}"] = [r for r in rows if r["cam"] == c and r["split"] != "train"]
-        groups[f"cam_{c}_insample"] = [r for r in rows if r["cam"] == c and r["split"] == "train"]
+    heldout_cam, heldout_time, train = [], [], []
+    by_cam_held: dict[str, list[dict]] = {}
+    by_cam_train: dict[str, list[dict]] = {}
+    for r in rows:
+        sp = r["split"]
+        cam = r["cam"]
+        if sp == "test_cam":
+            heldout_cam.append(r)
+            by_cam_held.setdefault(cam, []).append(r)
+        elif sp == "test_time":
+            heldout_time.append(r)
+            by_cam_held.setdefault(cam, []).append(r)
+        elif sp == "train":
+            train.append(r)
+            by_cam_train.setdefault(cam, []).append(r)
+        else:
+            by_cam_held.setdefault(cam, []).append(r)
+    groups: dict[str, list[dict]] = {"heldout_cam": heldout_cam, "heldout_time": heldout_time, "train": train}
+    for c in sorted(set(by_cam_held) | set(by_cam_train)):  # per camera: unseen instants / in-sample views
+        groups[f"cam_{c}"] = by_cam_held.get(c, [])
+        groups[f"cam_{c}_insample"] = by_cam_train.get(c, [])
     for name, rs in groups.items():
         if rs:
             out[name] = {"n": len(rs), **{k: _med(rs, k) for k in keys}}
@@ -424,14 +439,14 @@ def pose_delta_plot(out: Path, review: Path, prefix: str = "dancer_splats") -> s
         import matplotlib.pyplot as plt
     except Exception:  # noqa: BLE001
         return None
-    z = np.load(p)
-    t = z["t_grid"]
-    fig, ax = plt.subplots(2, 1, figsize=(9, 5), sharex=True)
-    for r in ROLES:
-        ax[0].plot(t, z[f"{r}_max_deg"], label=f"{r} max joint correction (deg)")
-        ax[1].plot(t, z[f"{r}_dT_cm"], label=f"{r} root shift (cm)")
-    if "hair_node_offset_m_mean" in z.files:
-        ax[1].plot(t, z["hair_node_offset_m_mean"] * 100, label="hair node offset mean (cm)", ls="--")
+    with np.load(p) as z:
+        t = z["t_grid"]
+        fig, ax = plt.subplots(2, 1, figsize=(9, 5), sharex=True)
+        for r in ROLES:
+            ax[0].plot(t, z[f"{r}_max_deg"], label=f"{r} max joint correction (deg)")
+            ax[1].plot(t, z[f"{r}_dT_cm"], label=f"{r} root shift (cm)")
+        if "hair_node_offset_m_mean" in z.files:
+            ax[1].plot(t, z["hair_node_offset_m_mean"] * 100, label="hair node offset mean (cm)", ls="--")
     for a in ax:
         a.legend(fontsize=8)
         a.grid(alpha=0.3)

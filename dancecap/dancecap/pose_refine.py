@@ -509,7 +509,7 @@ def refine_dancer(z: dict, role: str, work: Path, stance: dict, iters: int = 400
         A0 = P0[:, ANCHOR][..., [0, 2]].clone()
     hist, t0 = [], time.time()
     for it in range(iters + 1):
-        opt.zero_grad()
+        opt.zero_grad(set_to_none=True)
         pts, sol, _, P = prob.forward(root(), dr)
         e_data, _, _ = prob.data_term(pts, w_feet=w_feet)
         e_floor = e_pen = e_slip = e_contact = torch.zeros((), device=device)
@@ -541,7 +541,7 @@ def refine_dancer(z: dict, role: str, work: Path, stance: dict, iters: int = 400
                    "anchor": round(float(e_anchor), 4), "s": round(time.time() - t0, 1)}
             hist.append(row)
             log(f"[pose_refine] {role} {row}")
-    with torch.no_grad():
+    with torch.inference_mode():
         pts, _, Rl, _ = prob.forward(root(), dr)
         d1, per1, perf1 = prob.data_term(pts, w_feet=w_feet)
     out = dict(z)

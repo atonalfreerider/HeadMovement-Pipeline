@@ -14,6 +14,12 @@ from pathlib import Path
 import numpy as np
 
 
+_PLY_TYPE_MAP = {
+    "float": "<f4", "float32": "<f4", "double": "<f8", "uchar": "u1", "uint8": "u1",
+    "int": "<i4", "int32": "<i4", "uint": "<u4", "short": "<i2", "ushort": "<u2",
+}
+
+
 def read_ply_xyz(path: Path, max_points: int = 400_000) -> np.ndarray:
     """Positions from a binary little-endian or ASCII PLY (3DGS exports are binary)."""
     with open(path, "rb") as f:
@@ -34,14 +40,12 @@ def read_ply_xyz(path: Path, max_points: int = 400_000) -> np.ndarray:
                 count = int(parts[2])
         elif parts[0] == "property" and in_vertex:
             props.append((parts[2], parts[1]))
-    type_map = {"float": "<f4", "float32": "<f4", "double": "<f8", "uchar": "u1", "uint8": "u1",
-                "int": "<i4", "int32": "<i4", "uint": "<u4", "short": "<i2", "ushort": "<u2"}
     if fmt == "ascii":
         data = np.loadtxt(body.decode().splitlines()[:count], ndmin=2)
         names = [p[0] for p in props]
         xyz = data[:, [names.index("x"), names.index("y"), names.index("z")]]
     else:
-        dtype = np.dtype([(n, type_map[t]) for n, t in props])
+        dtype = np.dtype([(n, _PLY_TYPE_MAP[t]) for n, t in props])
         arr = np.frombuffer(body, dtype=dtype, count=count)
         xyz = np.stack([arr["x"], arr["y"], arr["z"]], axis=1).astype(np.float64)
     if len(xyz) > max_points:
@@ -58,35 +62,41 @@ def ransac_plane(points: np.ndarray, threshold: float, iterations: int = 2000,
     normal is oriented towards it (a floor, not a wall).
     """
     rng = rng or np.random.default_rng(0)
-    best = (None, 0.0, np.zeros(len(points), bool))
+    n_pts = len(points)
+    best_n: np.ndarray | None = None
+    best_d = 0.0
+    best_inliers = np.zeros(n_pts, bool)
+    best_count = 0
     cos_tilt = np.cos(np.radians(max_tilt_deg))
     for _ in range(iterations):
-        a, b, c = points[rng.choice(len(points), 3, replace=False)]
+        a, b, c = points[rng.choice(n_pts, 3, replace=False)]
         n = np.cross(b - a, c - a)
         norm = np.linalg.norm(n)
         if norm < 1e-12:
             continue
         n /= norm
         if up_hint is not None:
-            if abs(n @ up_hint) < cos_tilt:
+            dot_up = float(n @ up_hint)
+            if abs(dot_up) < cos_tilt:
                 continue
-            if n @ up_hint < 0:
+            if dot_up < 0:
                 n = -n
-        d = -n @ a
+        d = -float(n @ a)
         inliers = np.abs(points @ n + d) < threshold
-        if inliers.sum() > best[2].sum():
-            best = (n, d, inliers)
-    if best[0] is None:
+        count = int(inliers.sum())
+        if count > best_count:
+            best_n, best_d, best_inliers, best_count = n, d, inliers, count
+    if best_n is None:
         raise RuntimeError("no floor plane found")
-    # least-squares refine on inliers
-    P = points[best[2]]
+    # least-squares refine on inliers (full_matrices=False avoids O(N^2) U allocation)
+    P = points[best_inliers]
     centroid = P.mean(0)
-    n = np.linalg.svd(P - centroid)[2][-1]
+    n = np.linalg.svd(P - centroid, full_matrices=False)[2][-1]
     if up_hint is not None and n @ up_hint < 0:
         n = -n
-    elif up_hint is None and n @ best[0] < 0:
+    elif up_hint is None and n @ best_n < 0:
         n = -n
-    return n, float(-n @ centroid), best[2]
+    return n, float(-n @ centroid), best_inliers
 
 
 def rotation_between(a: np.ndarray, b: np.ndarray) -> np.ndarray:

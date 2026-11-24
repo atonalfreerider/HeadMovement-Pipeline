@@ -6,6 +6,12 @@ from pathlib import Path
 import numpy as np
 
 SH_C0 = 0.28209479177387814
+_PLY_NAMES = (
+    "x", "y", "z", "nx", "ny", "nz", "f_dc_0", "f_dc_1", "f_dc_2", "opacity",
+    "scale_0", "scale_1", "scale_2", "rot_0", "rot_1", "rot_2", "rot_3",
+)
+_PLY_DTYPE = np.dtype([(k, "<f4") for k in _PLY_NAMES])
+_PLY_PROPS_HEADER = "".join(f"property float {k}\n" for k in _PLY_NAMES) + "end_header\n"
 
 
 def write_3dgs_ply(path: Path, xyz: np.ndarray, rgb: np.ndarray, sigma: np.ndarray | float,
@@ -14,18 +20,17 @@ def write_3dgs_ply(path: Path, xyz: np.ndarray, rgb: np.ndarray, sigma: np.ndarr
     n = len(xyz)
     sigma = np.broadcast_to(np.asarray(sigma, dtype=np.float32), (n,))
     opacity = np.clip(np.broadcast_to(np.asarray(opacity, dtype=np.float32), (n,)), 1e-4, 1 - 1e-4)
-    names = ["x", "y", "z", "nx", "ny", "nz", "f_dc_0", "f_dc_1", "f_dc_2", "opacity",
-             "scale_0", "scale_1", "scale_2", "rot_0", "rot_1", "rot_2", "rot_3"]
-    data = np.zeros(n, dtype=[(k, "<f4") for k in names])
+    data = np.zeros(n, dtype=_PLY_DTYPE)
     data["x"], data["y"], data["z"] = xyz[:, 0], xyz[:, 1], xyz[:, 2]
     dc = (np.asarray(rgb, dtype=np.float32) - 0.5) / SH_C0
     data["f_dc_0"], data["f_dc_1"], data["f_dc_2"] = dc[:, 0], dc[:, 1], dc[:, 2]
     data["opacity"] = np.log(opacity / (1 - opacity))  # inverse sigmoid
-    for k in ("scale_0", "scale_1", "scale_2"):
-        data[k] = np.log(sigma)
+    log_sigma = np.log(sigma)
+    data["scale_0"] = log_sigma
+    data["scale_1"] = log_sigma
+    data["scale_2"] = log_sigma
     data["rot_0"] = 1.0
-    header = "ply\nformat binary_little_endian 1.0\n" f"element vertex {n}\n" + \
-             "".join(f"property float {k}\n" for k in names) + "end_header\n"
+    header = f"ply\nformat binary_little_endian 1.0\nelement vertex {n}\n{_PLY_PROPS_HEADER}"
     with open(path, "wb") as f:
         f.write(header.encode("ascii"))
         f.write(data.tobytes())

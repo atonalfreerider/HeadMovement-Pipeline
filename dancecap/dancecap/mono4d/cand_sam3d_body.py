@@ -107,7 +107,8 @@ def _trim_smplx(src: Path, dst: Path) -> dict:
     num_expression_coeffs=10) reads anyway): ~110 MB -> ~45 MB over the shared uplink. Checked against the full file."""
     import torch
     import smplx
-    z = dict(np.load(src, allow_pickle=True))
+    with np.load(src, allow_pickle=True) as raw:
+        z = {k: raw[k] for k in raw.files}
     sd = z["shapedirs"]
     z["shapedirs"] = np.concatenate([sd[:, :, :10], sd[:, :, 300:310]], axis=2).astype(np.float32)
     for k in ("posedirs", "J_regressor", "weights", "v_template"):
@@ -122,7 +123,7 @@ def _trim_smplx(src: Path, dst: Path) -> dict:
              global_orient=0.3 * torch.randn(4, 3), left_hand_pose=0.3 * torch.randn(4, 45),
              right_hand_pose=0.3 * torch.randn(4, 45), transl=torch.randn(4, 3), jaw_pose=0.1 * torch.randn(4, 3),
              leye_pose=torch.zeros(4, 3), reye_pose=torch.zeros(4, 3))
-    with torch.no_grad():
+    with torch.inference_mode():
         ja, jb = a(**P), b(**P)
     dj = float((ja.joints - jb.joints).abs().max())
     dv = float((ja.vertices - jb.vertices).abs().max())
@@ -323,7 +324,7 @@ def _score_raw_time(t_raw: np.ndarray, J: dict) -> dict:
     from .. import mamma_dyn as md
     from .holdout import load_fit
     tr = md.load_tracks(WORK, [CAM])[CAM]
-    k = np.array([int(np.argmin(np.abs(tr.t - x))) for x in t_raw])
+    k = np.argmin(np.abs(tr.t[None, :] - t_raw[:, None]), axis=1)
     out = {}
     for role in C.ROLES:
         r = load_fit(WORK / "smplx", role)

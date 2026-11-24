@@ -35,9 +35,9 @@ def main():
     a=p.parse_args(); a.out.mkdir(parents=True,exist_ok=True)
     report=json.loads((a.source/'report.json').read_text())
     frames=report['frame_indices']; n=len(frames); h,w=report['height'],report['width']
-    data=np.load(a.source/'dynamic_gaussians.npz')
-    keep=data['opacities'][0]>.01
-    tensors={k:torch.tensor(data[k][:,keep],device='cuda') for k in data}
+    with np.load(a.source/'dynamic_gaussians.npz') as data:
+        keep=data['opacities'][0]>.01
+        tensors={k:torch.tensor(data[k][:,keep],device='cuda') for k in data}
     params={}; groups=[]
     rates=dict(means=.001,harmonics=.005,opacities=.025,scales=.005,rotations=.001,
                cov_t=.002,ms3_fwd=.001,ms3_bwd=.001,omega_fwd=.001,omega_bwd=.001,opacity_sh=.005)
@@ -47,6 +47,7 @@ def main():
         if k=='opacities': v=torch.logit(v.clamp(1e-5,1-1e-5))
         params[k]=torch.nn.Parameter(v.clone())
         groups.append(dict(params=[params[k]],lr=rates[k]))
+    param_list=list(params.values())
     def gaussians():
         values={'t':tensors['t']}
         for k,v in params.items():
@@ -55,11 +56,16 @@ def main():
             if k=='rotations': v=F.normalize(v,dim=-1)
             values[k]=v
         return Gaussians(**values)
-    cams=np.load(a.source/'cameras.npz')
-    c=torch.tensor(cams['extrinsic_c2w'],device='cuda')
-    k=torch.tensor(cams['intrinsic'],device='cuda')
-    targets=torch.stack([torch.tensor(np.asarray(Image.open(a.source/f'input_cam{cam}_{idx:05}.png')).copy(),device='cuda').permute(2,0,1).float()/255
-                         for cam in (1,2) for idx in frames])
+    with np.load(a.source/'cameras.npz') as cams:
+        cams_data={name:cams[name] for name in cams}
+    c=torch.tensor(cams_data['extrinsic_c2w'],device='cuda')
+    k=torch.tensor(cams_data['intrinsic'],device='cuda')
+    target_list=[]
+    for cam in (1,2):
+        for idx in frames:
+            with Image.open(a.source/f'input_cam{cam}_{idx:05}.png') as im:
+                target_list.append(torch.tensor(np.asarray(im).copy(),device='cuda').permute(2,0,1).float()/255)
+    targets=torch.stack(target_list)
     times=torch.tensor([(idx-frames[0])/(frames[-1]-frames[0]) for cam in (1,2) for idx in frames],device='cuda')
     decoder=Decoder4DGS(Decoder4DGSCfg('4dgs',[1,1,1],1)).cuda()
     optimizer=torch.optim.Adam(groups)
@@ -67,7 +73,7 @@ def main():
         return decoder(gs,c[:,i:i+1],k[:,i:i+1],(h,w),times[i:i+1][None]).color[0]
     def evaluate(tag):
         metrics=[]
-        with torch.no_grad():
+        with torch.inference_mode():
             gs=gaussians()
             for i in range(len(targets)):
                 pred=render(gs,i)
@@ -92,15 +98,15 @@ def main():
         loss=F.mse_loss(pred,targets[i:i+1])+.05*(1-ssim(pred,targets[i:i+1]))
         if not torch.isfinite(loss): raise RuntimeError('Nonfinite loss')
         loss.backward()
-        torch.nn.utils.clip_grad_norm_(list(params.values()),1.)
+        torch.nn.utils.clip_grad_norm_(param_list,1.)
         optimizer.step()
         history.append(float(loss.detach()))
         if step%10==0: print(f'{step}: {history[-1]:.6f}',flush=True)
     after=evaluate('after')
-    with torch.no_grad():
+    with torch.inference_mode():
         gs=gaussians()
         np.savez_compressed(a.out/'dynamic_gaussians.npz',**{f.name:getattr(gs,f.name).detach().cpu().numpy() for f in dataclasses.fields(gs) if getattr(gs,f.name) is not None})
-    np.savez(a.out/'cameras.npz',**{name:cams[name] for name in cams})
+    np.savez(a.out/'cameras.npz',**cams_data)
     (a.out/'report.json').write_text(json.dumps(report,indent=2))
     result=dict(steps=a.steps,seconds=time.time()-tick,gaussians=int(keep.sum()),before=before,after=after,loss=history,
                 official_reproduction=False,held_out_novel_view_ground_truth=False,accepted_for_mamma=False,

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -36,7 +37,7 @@ WORKSPACE = Path(__file__).resolve().parents[2]  # .../HeadMovement
 
 def _rel(p: Path, base: Path) -> str:
     try:
-        return Path(__import__("os").path.relpath(p, base)).as_posix()
+        return Path(os.path.relpath(p, base)).as_posix()
     except ValueError:
         return p.as_posix()
 
@@ -87,7 +88,7 @@ def cmd_sync(a):
 
     if len(videos) == 1 and music is None:
         name, p = next(iter(videos.items()))
-        ref, syncs = name, [sync_mod.SourceSync(name, str(p), 0.0, sync_mod.probe(p)["duration"], float("inf"))]
+        ref, syncs = name, [sync_mod.SourceSync(name, str(p), 0.0, probes[name]["duration"], float("inf"))]
     else:
         ref, syncs = sync_mod.sync_sources(videos, music, reference)
     for sy in syncs:
@@ -310,14 +311,16 @@ def cmd_status(a):
     s = Session.load(Path(a.session))
     w = s.work
     rd = w / "atlas" / "renders"
+    rig_npz = w / "rig" / "cameras.npz"
+    has_rig = rig_npz.exists()
     checks = [
         ("sync", (w / "sync.json").exists()),
-        ("rig", (w / "rig" / "cameras.npz").exists()),
+        ("rig", has_rig),
         ("atlas request", (w / "atlas" / "request" / "REQUEST.md").exists()),
         ("atlas environment.ply", (rd / "environment.ply").exists()),
         ("align", (w / "atlas" / "scene_to_stage.json").exists()),
-        ("atlas renders", (w / "rig" / "cameras.npz").exists() and all(
-            (rd / f"{c.name}.mp4").exists() for c in cam_mod.load_cameras_npz(w / "rig" / "cameras.npz"))),
+        ("atlas renders", has_rig and all(
+            (rd / f"{c.name}.mp4").exists() for c in cam_mod.load_cameras_npz(rig_npz))),
         ("beats", (w / "zouk-time-analysis.json").exists()),
     ]
     try:

@@ -78,7 +78,7 @@ def render_virtual(splat, Rw, tw, world, K, W, H, y_max=None, ortho=False):
         K[0, 0] *= world["s"]
         K[1, 1] *= world["s"]
     mask = _cut(splat, world, y_max) if y_max is not None else None
-    with torch.no_grad():
+    with torch.inference_mode():
         out, alpha, _ = splat.render(vm, K, W, H, mask=mask, camera_model="ortho" if ortho else "pinhole",
                                      backgrounds=torch.full((1, 3), 0.12, device="cuda"))
     return to8(out[0].cpu().numpy())
@@ -260,12 +260,12 @@ def load_mesh(out: Path) -> dict | None:
     uvp = out / "cache" / "room_mesh_uv.npz"
     texp = out / "room_mesh_tex.png"
     if uvp.exists() and texp.exists():
-        d = np.load(uvp)
-        texs = [cv2.imread(str(texp))[:, :, ::-1].copy()]
-        if (out / "room_floor_tex.png").exists():
-            texs.append(cv2.imread(str(out / "room_floor_tex.png"))[:, :, ::-1].copy())
-        return {"V": d["V"], "F": d["F"], "uv": d["uv"], "vcol": d["vcol"], "tex": texs,
-                "ftex": d["ftex"] if "ftex" in d.files else None}
+        with np.load(uvp) as d:
+            texs = [cv2.imread(str(texp))[:, :, ::-1].copy()]
+            if (out / "room_floor_tex.png").exists():
+                texs.append(cv2.imread(str(out / "room_floor_tex.png"))[:, :, ::-1].copy())
+            return {"V": d["V"], "F": d["F"], "uv": d["uv"], "vcol": d["vcol"], "tex": texs,
+                    "ftex": d["ftex"] if "ftex" in d.files else None}
     if (out / "room_mesh.ply").exists():
         import open3d as o3d
         m = o3d.io.read_triangle_mesh(str(out / "room_mesh.ply"))

@@ -25,7 +25,7 @@ model_file, pose_file, out_file = sys.argv[1:4]
 pose = np.load(pose_file)
 model = smplx.create(model_file, model_type="smplx", gender="neutral", use_pca=False,
                      flat_hand_mean=True, num_betas=10, batch_size=len(pose))
-with torch.no_grad():
+with torch.inference_mode():
     out = model(body_pose=torch.tensor(pose, dtype=torch.float32), global_orient=torch.zeros(len(pose), 3))
 np.save(out_file, out.joints.numpy())
 """

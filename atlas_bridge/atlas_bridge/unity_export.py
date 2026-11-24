@@ -60,8 +60,8 @@ def floor_offset(dancers: list[np.ndarray], percentile: float = 2.0) -> float:
 
 
 def to_figure_json(j24_unity: np.ndarray) -> list:
-    return [[{"x": round(float(p[0]), 5), "y": round(float(p[1]), 5), "z": round(float(p[2]), 5)} for p in frame]
-            for frame in j24_unity]
+    rounded = np.round(np.asarray(j24_unity, dtype=np.float64), 5).tolist()
+    return [[{"x": p[0], "y": p[1], "z": p[2]} for p in frame] for frame in rounded]
 
 
 def stage_to_unity_matrix(stage_from_scene: np.ndarray | None) -> list[float]:

@@ -66,7 +66,11 @@ class Camera:
     @property
     def T_cw(self) -> np.ndarray:
         """4x4 world-to-camera, opencv camera axes (X_cam = R X_world + t)."""
-        return np.linalg.inv(self.T_wc)
+        T = np.eye(4)
+        R_cw = self.R_wc.T
+        T[:3, :3] = R_cw
+        T[:3, 3] = -R_cw @ self.C
+        return T
 
     @property
     def T_wc_opengl(self) -> np.ndarray:
@@ -218,15 +222,23 @@ def to_trajectory_json(cams: list[Camera], stage_to_scene: np.ndarray, frame_cou
     scene units. Every camera is locked off (same pose for every frame), which
     is what MAMMA wants.
     """
+    A = stage_to_scene[:3, :3]
+    R_scale = A / np.cbrt(np.linalg.det(A))
+    t_shift = stage_to_scene[:3, 3]
     views = []
     for c in cams:
+        T_cv = np.eye(4)
+        T_cv[:3, :3] = R_scale @ c.R_wc
+        T_cv[:3, 3] = A @ c.C + t_shift
+        T_gl = T_cv.copy()
+        T_gl[:3, 1:3] = -T_gl[:3, 1:3]
         views.append({
             "name": c.name,
             "width": c.width, "height": c.height,
             "fx": c.fx, "fy": c.fy, "cx": c.cx, "cy": c.cy,
             "hfov_deg": c.hfov_deg, "vfov_deg": c.vfov_deg,
-            "c2w_opencv": pose_in_frame(stage_to_scene, c.R_wc, c.C).tolist(),
-            "c2w_opengl": pose_in_frame(stage_to_scene, c.R_wc @ OPENCV_TO_OPENGL, c.C).tolist(),
+            "c2w_opencv": T_cv.tolist(),
+            "c2w_opengl": T_gl.tolist(),
             "static": True,
         })
     return {
@@ -264,11 +276,11 @@ def save_cameras_npz(path: Path, cams: list[Camera]) -> None:
 
 
 def load_cameras_npz(path: Path) -> list[Camera]:
-    d = np.load(path)
-    cams = []
-    for name, K, T, (w, h) in zip(d["names"], d["K"], d["T_wc"], d["size"]):
-        cams.append(Camera(str(name), int(w), int(h), K[0, 0], K[1, 1], K[0, 2], K[1, 2], T[:3, :3], T[:3, 3]))
-    return cams
+    with np.load(path) as d:
+        return [
+            Camera(str(name), int(w), int(h), K[0, 0], K[1, 1], K[0, 2], K[1, 2], T[:3, :3], T[:3, 3])
+            for name, K, T, (w, h) in zip(d["names"], d["K"], d["T_wc"], d["size"])
+        ]
 
 
 def write_json(path: Path, obj) -> None:

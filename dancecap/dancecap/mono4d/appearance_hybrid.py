@@ -154,7 +154,7 @@ def lbs_t(torch, V, W, J, P, Rg):
 
 def lbs_np(V, W, J, parents, rv, transl):
     import torch
-    with torch.no_grad():
+    with torch.inference_mode():
         Rl = rodrigues_t(torch, torch.as_tensor(rv, dtype=torch.float64))
         P, Rg = fk_t(torch, torch.as_tensor(J), list(parents), Rl, torch.as_tensor(transl, dtype=torch.float64))
         Vp = lbs_t(torch, torch.as_tensor(V), torch.as_tensor(W), torch.as_tensor(J), P, Rg)

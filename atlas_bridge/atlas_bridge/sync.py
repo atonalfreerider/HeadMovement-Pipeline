@@ -75,9 +75,9 @@ def gcc_phat(sig: np.ndarray, ref: np.ndarray, max_lag_s: float | None = None) -
     if max_lag_s is not None:
         max_shift = min(max_shift, int(max_lag_s * SR))
     cc = np.concatenate((cc[-max_shift:], cc[: max_shift + 1]))
-    peak = int(np.argmax(np.abs(cc)))
-    lag = peak - max_shift
     mag = np.abs(cc)
+    peak = int(np.argmax(mag))
+    lag = peak - max_shift
     guard = int(0.05 * SR)
     side = np.concatenate((mag[: max(0, peak - guard)], mag[peak + guard:]))
     confidence = float(mag[peak] / (np.percentile(side, 99.9) + 1e-12)) if side.size else 0.0

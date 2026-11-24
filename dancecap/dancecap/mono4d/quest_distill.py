@@ -662,13 +662,14 @@ def distill_one(d: Dancer, n: int, iters: int, renderer, args, seed: int = 0) ->
             tfill = fill_px(tmeta, d.o, size, size)
         smu, sq = (lbs(mu, q, j4, w4, d.skin(k)) if posed else (mu, q))
         so = torch.sigmoid(logit)
-        img, alpha, meta = renderer(smu, sq, log_s.exp(), so, rgb.clamp(0, 1), Vs, Ks, size, size, bg)
+        scales = log_s.exp()
+        img, alpha, meta = renderer(smu, sq, scales, so, rgb.clamp(0, 1), Vs, Ks, size, size, bg)
         l1 = (img - timg).abs().mean()
         lss = 1 - ssim(img, timg)
         la = (alpha - talpha).abs().mean()
         fill = fill_px(meta, so, size, size)
         fill_ratio = (fill / tfill.clamp_min(1.0)).mean()
-        smax = log_s.exp().max(1).values
+        smax = scales.max(1).values
         lcap = (torch.relu(smax - cap) / cap).pow(2).mean()
         loss = 0.8 * l1 + 0.2 * lss + 0.5 * la + args.w_fill * fill_ratio + args.w_cap * lcap
         opt.zero_grad(set_to_none=True)
@@ -747,7 +748,7 @@ def evaluate(d: Dancer, students: dict, renderer, args, lp=None, sheet_dir: Path
     for vi, v in enumerate(views):
         Vs = torch.as_tensor(v["V"][None], dtype=torch.float32, device=dev)
         Ks = torch.as_tensor(v["K"][None], dtype=torch.float32, device=dev)
-        with torch.no_grad():
+        with torch.inference_mode():
             k = v["pose"]
             tmu, tq = lbs(d.mu, d.q, d.j, d.w, d.skin(k)) if k is not None else (d.mu, d.q)
             timg, talpha, tmeta = renderer(tmu, tq, d.s, d.o, d.rgb, Vs, Ks, size, size, bgv)

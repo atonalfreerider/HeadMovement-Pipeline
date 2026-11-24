@@ -30,7 +30,7 @@ def _device(pref: str = "cuda") -> str:
 def _ply_arrays(Gs: dict, sh: int, mask=None):
     """means, wxyz quats, log scales, logit opacities, sh0 (N, 3), shN (N, K-1, 3) as numpy."""
     import torch
-    with torch.no_grad():
+    with torch.inference_mode():
         sel = (lambda x: x) if mask is None else (lambda x: x[mask])  # noqa: E731
         q = matrix_to_quat(sel(Gs["R"]))
         op = sel(Gs["opac"]).clamp(1e-6, 1 - 1e-6)
@@ -97,7 +97,7 @@ def export(bundle: Path, out: Path, sh: int = 1, max_gaussians: int | None = Non
     model = AGSModel.load(B, out / "model.pt", dev)
     sh = min(sh, model.cfg.sh_degree)
     res = {"canonical": {}, "frames": 0}
-    with torch.no_grad():
+    with torch.inference_mode():
         for r in ROLES:
             Gs = canonical(model, r, B)
             n = len(Gs["opac"])

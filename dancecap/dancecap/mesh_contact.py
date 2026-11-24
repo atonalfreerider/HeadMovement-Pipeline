@@ -62,12 +62,19 @@ class Topology:
         # max_deg keeps the candidate arrays 3x smaller (their other faces are reached from neighbouring vertices)
         self.maxdeg = int(min(max(cnt.max(), 1), max_deg))
         adj = -np.ones((self.nV, self.maxdeg), np.int64)
-        fill = np.zeros(self.nV, np.int64)
-        for f, tri in enumerate(self.F):
-            for v in tri:
-                if fill[v] < self.maxdeg:
-                    adj[v, fill[v]] = f
-                    fill[v] += 1
+        if len(self.F):
+            v_flat = self.F.ravel()
+            f_flat = np.repeat(np.arange(len(self.F), dtype=np.int64), 3)
+            order = np.argsort(v_flat, kind="stable")
+            v_sorted = v_flat[order]
+            f_sorted = f_flat[order]
+            starts = np.empty(self.nV, np.int64)
+            starts[0] = 0
+            if self.nV > 1:
+                np.cumsum(cnt[:-1], out=starts[1:])
+            slot = np.arange(len(v_sorted), dtype=np.int64) - starts[v_sorted]
+            keep = slot < self.maxdeg
+            adj[v_sorted[keep], slot[keep]] = f_sorted[keep]
         self.adj = adj
         self.used = np.flatnonzero(cnt > 0)          # vertices that belong to at least one face
 
@@ -90,23 +97,30 @@ def point_triangle(P: np.ndarray, A: np.ndarray, B: np.ndarray, C: np.ndarray) -
 
     def put(mask, u, v, w):
         m = mask & ~done
-        bary[m] = np.stack(np.broadcast_arrays(u, v, w), -1)[m]
+        if not m.any():
+            return
+        bary[m, 0] = u[m] if np.ndim(u) else u
+        bary[m, 1] = v[m] if np.ndim(v) else v
+        bary[m, 2] = w[m] if np.ndim(w) else w
         done[m] = True
 
-    one, zero = np.ones(P.shape[:-1]), np.zeros(P.shape[:-1])
-    put((d1 <= 0) & (d2 <= 0), one, zero, zero)                                    # vertex A
-    put((d3 >= 0) & (d4 <= d3), zero, one, zero)                                   # vertex B
+    put((d1 <= 0) & (d2 <= 0), 1.0, 0.0, 0.0)                                      # vertex A
+    put((d3 >= 0) & (d4 <= d3), 0.0, 1.0, 0.0)                                     # vertex B
     v = d1 / np.where(np.abs(d1 - d3) > eps, d1 - d3, eps)
-    put((vc <= 0) & (d1 >= 0) & (d3 <= 0), 1 - v, v, zero)                         # edge AB
-    put((d6 >= 0) & (d5 <= d6), zero, zero, one)                                   # vertex C
+    put((vc <= 0) & (d1 >= 0) & (d3 <= 0), 1 - v, v, 0.0)                          # edge AB
+    put((d6 >= 0) & (d5 <= d6), 0.0, 0.0, 1.0)                                     # vertex C
     w = d2 / np.where(np.abs(d2 - d6) > eps, d2 - d6, eps)
-    put((vb <= 0) & (d2 >= 0) & (d6 <= 0), 1 - w, zero, w)                         # edge AC
+    put((vb <= 0) & (d2 >= 0) & (d6 <= 0), 1 - w, 0.0, w)                          # edge AC
     den = (d4 - d3) + (d5 - d6)
     w = (d4 - d3) / np.where(np.abs(den) > eps, den, eps)
-    put((va <= 0) & ((d4 - d3) >= 0) & ((d5 - d6) >= 0), zero, 1 - w, w)           # edge BC
-    s = va + vb + vc
-    s = np.where(np.abs(s) > eps, s, eps)
-    put(np.ones_like(done), va / s, vb / s, vc / s)                                 # inside the face
+    put((va <= 0) & ((d4 - d3) >= 0) & ((d5 - d6) >= 0), 0.0, 1 - w, w)            # edge BC
+    rem = ~done
+    if rem.any():                                                                  # inside the face
+        s = va[rem] + vb[rem] + vc[rem]
+        s = np.where(np.abs(s) > eps, s, eps)
+        bary[rem, 0] = va[rem] / s
+        bary[rem, 1] = vb[rem] / s
+        bary[rem, 2] = vc[rem] / s
     q = bary[..., :1] * A + bary[..., 1:2] * B + bary[..., 2:] * C
     return q, bary
 
@@ -153,7 +167,7 @@ def winding_numbers(P: np.ndarray, V: np.ndarray, F: np.ndarray, device: str | N
     if chunk is None:
         chunk = max(16, int((2.5e8 if device.startswith("cuda") else 2.5e7) // max(len(F) * 12, 1)))
     out = []
-    with torch.no_grad():
+    with torch.inference_mode():
         for i in range(0, len(Pt), chunk):
             p = Pt[i:i + chunk, None]
             a, b, c = A[None] - p, B[None] - p, C[None] - p
@@ -208,9 +222,6 @@ def surface_query_torch(P: np.ndarray, V: np.ndarray, F_closest: np.ndarray, F_a
     every vertex are skipped (dist = their vertex distance, outside)."""
     import torch
     dt = torch.float32
-    Vt = torch.as_tensor(np.asarray(V), dtype=dt, device=device)
-    Pt = torch.as_tensor(np.asarray(P), dtype=dt, device=device)
-    n = len(Pt)
     Fc_np = np.asarray(F_closest, np.int64)
     # far points (skipped): closest = their nearest vertex of the queried faces, expressed as (a face of it, one-hot)
     vc = np.unique(Fc_np)
@@ -218,22 +229,25 @@ def surface_query_torch(P: np.ndarray, V: np.ndarray, F_closest: np.ndarray, F_a
     for c_ in (2, 1, 0):                         # (a face containing the vertex, the vertex's corner in it)
         first[Fc_np[:, c_], 0] = np.arange(len(Fc_np))
         first[Fc_np[:, c_], 1] = c_
-    dmin = torch.cdist(Pt, Vt[torch.as_tensor(vc, device=device)]).min(1)
-    dist = dmin.values                                                           # vertex distance (upper bound)
-    jv = vc[dmin.indices.cpu().numpy()]
-    near = torch.nonzero(dist < max_depth + 0.04).flatten()
-    face = torch.as_tensor(first[jv, 0], device=device)
-    bary = torch.zeros((n, 3), dtype=dt, device=device)
-    bary[torch.arange(n, device=device), torch.as_tensor(first[jv, 1], device=device)] = 1.0
-    w_out = torch.full((n,), float("nan"), dtype=dt, device=device)
-    Fc = torch.as_tensor(np.asarray(F_closest, np.int64), device=device)
-    Ac, Bc, Cc = Vt[Fc[:, 0]][None], Vt[Fc[:, 1]][None], Vt[Fc[:, 2]][None]
-    if F_all is not None:
-        Fa = torch.as_tensor(np.asarray(F_all, np.int64), device=device)
-        Aa, Ba, Ca = Vt[Fa[:, 0]][None], Vt[Fa[:, 1]][None], Vt[Fa[:, 2]][None]
-    nf = max(len(Fc), len(F_all) if F_all is not None else 0)
-    chunk = chunk or max(8, int(2e7 // max(nf, 1)))
-    with torch.no_grad():
+    with torch.inference_mode():
+        Vt = torch.as_tensor(np.asarray(V), dtype=dt, device=device)
+        Pt = torch.as_tensor(np.asarray(P), dtype=dt, device=device)
+        n = len(Pt)
+        dmin = torch.cdist(Pt, Vt[torch.as_tensor(vc, device=device)]).min(1)
+        dist = dmin.values                                                           # vertex distance (upper bound)
+        jv = vc[dmin.indices.cpu().numpy()]
+        near = torch.nonzero(dist < max_depth + 0.04).flatten()
+        face = torch.as_tensor(first[jv, 0], device=device)
+        bary = torch.zeros((n, 3), dtype=dt, device=device)
+        bary[torch.arange(n, device=device), torch.as_tensor(first[jv, 1], device=device)] = 1.0
+        w_out = torch.full((n,), float("nan"), dtype=dt, device=device)
+        Fc = torch.as_tensor(Fc_np, device=device)
+        Ac, Bc, Cc = Vt[Fc[:, 0]][None], Vt[Fc[:, 1]][None], Vt[Fc[:, 2]][None]
+        if F_all is not None:
+            Fa = torch.as_tensor(np.asarray(F_all, np.int64), device=device)
+            Aa, Ba, Ca = Vt[Fa[:, 0]][None], Vt[Fa[:, 1]][None], Vt[Fa[:, 2]][None]
+        nf = max(len(Fc), len(F_all) if F_all is not None else 0)
+        chunk = chunk or max(8, int(2e7 // max(nf, 1)))
         for i in range(0, len(near), chunk):
             idx = near[i:i + chunk]
             p = Pt[idx][:, None]
@@ -253,8 +267,8 @@ def surface_query_torch(P: np.ndarray, V: np.ndarray, F_closest: np.ndarray, F_a
                 ok = dist[idx] < max_depth
                 w_out[idx] = torch.where(ok, ww, torch.full_like(ww, float("nan")))
                 del a, b, c, la, lb, lc, det, den
-    out = {"dist": dist.double().cpu().numpy(), "face": face.cpu().numpy(), "bary": bary.double().cpu().numpy(),
-           "w": w_out.double().cpu().numpy()}
+        out = {"dist": dist.double().cpu().numpy(), "face": face.cpu().numpy(), "bary": bary.double().cpu().numpy(),
+               "w": w_out.double().cpu().numpy()}
     out["q"] = np.einsum("nk,nkd->nd", out["bary"], np.asarray(V, float)[Fc_np[out["face"]]])
     return out
 
@@ -370,7 +384,10 @@ def self_intersections(V: np.ndarray, hf: HandFaces, return_faces: bool = False)
     hit = np.zeros(len(i), bool)
     for X, Y in ((A, B), (B, A)):
         for e0, e1 in ((0, 1), (1, 2), (2, 0)):
-            hit |= _seg_tri_hits(X[:, e0], X[:, e1], Y[:, 0], Y[:, 1], Y[:, 2])
+            rem = ~hit
+            if not rem.any():
+                break
+            hit[rem] = _seg_tri_hits(X[rem, e0], X[rem, e1], Y[rem, 0], Y[rem, 1], Y[rem, 2])
     pairs = {}
     for a, b in zip(i[hit], j[hit]):
         key = "-".join(sorted((hf.seg_name[a], hf.seg_name[b])))

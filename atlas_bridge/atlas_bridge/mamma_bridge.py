@@ -26,6 +26,7 @@ import numpy as np
 from .cameras import Camera, to_mamma_yaml
 
 SEQ_NAME = "take"
+_BODY_ID_RE = re.compile(r"body_id-(\d+)")
 
 
 def capture_paths(mamma_root: Path, session: str) -> tuple[Path, Path]:
@@ -89,7 +90,7 @@ def find_outputs(mamma_root: Path, session: str, out_tag: str) -> dict[int, Path
     base = mamma_root / "output" / "ma_3d" / out_tag / session
     found = {}
     for p in base.rglob("verts_joints_body_id-*.npz"):
-        m = re.search(r"body_id-(\d+)", p.name)
+        m = _BODY_ID_RE.search(p.name)
         if m:
             found[int(m.group(1))] = p
     return dict(sorted(found.items()))

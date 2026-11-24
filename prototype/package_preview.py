@@ -16,13 +16,15 @@ def main():
     for i in range(n):
         assert (RUN/f'splats/frame_{i:05}.ply').is_file()
         for v in range(3): assert (RUN/f'renders/view{v}/frame_{i:05}.png').is_file()
-    fixed=np.load(RUN/'fixed_cameras.npz')
-    c=fixed['c2w'][0]; flip=np.diag([1.,-1.,1.])
+    with np.load(RUN/'fixed_cameras.npz') as fixed:
+        c=fixed['c2w'][0]
+        fy=fixed['intrinsics'][0,1,1]
+    flip=np.diag([1.,-1.,1.])
     with np.load(RUN/'chunks/chunk_00000.npz') as data:
         pivot=flip@np.median(data['means'][0],axis=0)
     preview=dict(frame_count=n,fps=report['fps'],camera_position=(flip@c[:3,3]).tolist(),
                  camera_rotation=Rotation.from_matrix(flip@c[:3,:3]@flip).as_quat().tolist(),
-                 pivot=pivot.tolist(),vertical_fov=float(np.degrees(2*np.arctan(report['height']/(2*fixed['intrinsics'][0,1,1])))))
+                 pivot=pivot.tolist(),vertical_fov=float(np.degrees(2*np.arctan(report['height']/(2*fy)))))
     (RUN/'preview.json').write_text(json.dumps(preview,indent=2))
     for v in range(3):
         path=RUN/f'view{v}.mp4'

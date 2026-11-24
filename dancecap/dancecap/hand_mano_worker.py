@@ -231,24 +231,31 @@ def run(take: str, model_name: str, repo: Path, batch: int = 48, limit: int | No
         ks = [k for k, _ in pending]
         b = default_collate([it for _, it in pending])
         b = {k: (v.to(device) if torch.is_tensor(v) else v) for k, v in b.items()}
-        with torch.no_grad():
+        with torch.inference_mode():
             o = model(b)
         mp = o["pred_mano_params"]
         go = mp["global_orient"].reshape(-1, 3, 3).float().cpu().numpy()
         hp = mp["hand_pose"].reshape(-1, 15, 3, 3).float().cpu().numpy()
+        betas_np = mp["betas"].float().cpu().numpy()
+        pred_cam_np = o["pred_cam"].float().cpu().numpy()
         right = b["right"].float().cpu().numpy()
         kp2 = crop_kp_to_image(o["pred_keypoints_2d"].float().cpu().numpy(), b["box_center"].float().cpu().numpy(),
                                b["box_size"].float().cpu().numpy(), right)
         kp3 = o["pred_keypoints_3d"].float().cpu().numpy()
-        for m, k in enumerate(ks):
-            if right[m] < 0.5:   # mirrored crop -> back to the left hand
-                go[m], hp[m] = mirror_rotmats(go[m]), mirror_rotmats(hp[m])
-                kp3[m, :, 0] *= -1
-            R["orient"][k], R["pose_aa"][k] = go[m], rotmat_to_aa(hp[m])
-            R["betas"][k] = mp["betas"][m].float().cpu().numpy()
-            R["kp2d"][k], R["kp3d"][k] = kp2[m], kp3[m]
-            R["cam"][k] = o["pred_cam"][m].float().cpu().numpy()
-            R["ok"][k] = True
+        left_mask = right < 0.5
+        if left_mask.any():   # mirrored crop -> back to the left hand
+            go[left_mask] = mirror_rotmats(go[left_mask])
+            hp[left_mask] = mirror_rotmats(hp[left_mask])
+            kp3[left_mask, :, 0] *= -1
+        hp_aa = rotmat_to_aa(hp)
+        ks_arr = np.asarray(ks, dtype=np.intp)
+        R["orient"][ks_arr] = go
+        R["pose_aa"][ks_arr] = hp_aa
+        R["betas"][ks_arr] = betas_np
+        R["kp2d"][ks_arr] = kp2
+        R["kp3d"][ks_arr] = kp3
+        R["cam"][ks_arr] = pred_cam_np
+        R["ok"][ks_arr] = True
         pending.clear()
 
     done = 0

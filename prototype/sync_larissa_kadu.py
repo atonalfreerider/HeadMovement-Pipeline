@@ -4,6 +4,7 @@ offset convention: reference_time = slope * source_time + offset.
 Uses independent ten-second audio windows, rejects disagreeing anchors, and
 preserves all evidence. Audio alignment does not prove frame-exact visual sync.
 """
+import itertools
 import json
 import subprocess
 from pathlib import Path
@@ -16,14 +17,19 @@ OUT=ROOT/'prototype/larissa_kadu'
 SR=8000
 
 
-def match(sig,ref):
-    n=fft.next_fast_len(len(sig)+len(ref)-1)
-    cross=fft.rfft(ref,n)*fft.rfft(sig,n).conj()
+def match(sig,ref,*,ref_fft=None,n=None,stopband=None):
+    if n is None:
+        n=fft.next_fast_len(len(sig)+len(ref)-1)
+    if ref_fft is None:
+        ref_fft=fft.rfft(ref,n)
+    if stopband is None:
+        frequencies=fft.rfftfreq(n,1/SR)
+        stopband=(frequencies<300)|(frequencies>2800)
+    cross=ref_fft*fft.rfft(sig,n).conj()
     # Fractional PHAT, restricted to the actual passband. Full whitening of
     # float32 stop-band noise can create false peaks at signal boundaries.
-    frequencies=fft.rfftfreq(n,1/SR)
     cross/=np.maximum(np.abs(cross),1e-5)**.7
-    cross[(frequencies<300)|(frequencies>2800)]=0
+    cross[stopband]=0
     cc=fft.irfft(cross,n)
     # Only locations where the whole anchor fits inside the reference.
     cc=np.abs(cc[:len(ref)-len(sig)+1])
@@ -47,6 +53,7 @@ def main():
         v=next(s for s in record['probe']['streams'] if s['codec_type']=='video')
         entries.append(dict(id=cam,name=name,duration=float(v['duration']),numbered=i<7))
     ref=audios['06']
+    fft_cache={}
     for row in entries:
         if row['id']=='06':
             row.update(slope=1.,offset=0.,anchors=[],accepted=True,max_residual_seconds=0.)
@@ -55,7 +62,13 @@ def main():
         anchors=[]
         for start in np.linspace(2,max(2,duration-12),9):
             sig=audio[int(start*SR):int((start+10)*SR)]
-            location,confidence=match(sig,ref)
+            n=fft.next_fast_len(len(sig)+len(ref)-1)
+            cached=fft_cache.get(n)
+            if cached is None:
+                freqs=fft.rfftfreq(n,1/SR)
+                cached=(fft.rfft(ref,n),(freqs<300)|(freqs>2800))
+                fft_cache[n]=cached
+            location,confidence=match(sig,ref,ref_fft=cached[0],n=n,stopband=cached[1])
             anchors.append(dict(source_start=float(start),reference_start=location,offset=location-start,confidence=confidence))
         good=np.array([a['confidence']>2 for a in anchors])
         offsets=np.array([a['offset'] for a in anchors])
@@ -77,7 +90,7 @@ def main():
         if row['accepted']:
             events.extend([row['offset'],row['offset']+row['slope']*row['duration']])
     boundaries=sorted(set(events)); intervals=[]
-    for start,end in zip(boundaries,boundaries[1:]):
+    for start,end in itertools.pairwise(boundaries):
         mid=(start+end)/2
         active=[r['id'] for r in entries if r['accepted'] and r['offset']<=mid<r['offset']+r['slope']*r['duration']]
         intervals.append(dict(start=start,end=end,cameras=active,count=len(active),numbered_count=sum(int(c)<=7 for c in active)))
