@@ -1,6 +1,6 @@
 # Human Motion Reconstruction (HMR) Benchmark & Substitute Registry
 
-**Last updated:** 2026-11-24 (live GitHub + Hugging Face audit; builds on [BODY_TRACKING_RESEARCH_2026-11.md](BODY_TRACKING_RESEARCH_2026-11.md) and [MONO4D_NOVEL_VIEWS.md](MONO4D_NOVEL_VIEWS.md)).
+**Last updated:** 2026-11-24 (live GitHub + Hugging Face audit + RTX 4090 Runpod GPU benchmark sweep [`$0.78` total]; builds on [BODY_TRACKING_RESEARCH_2026-11.md](BODY_TRACKING_RESEARCH_2026-11.md) and [MONO4D_NOVEL_VIEWS.md](MONO4D_NOVEL_VIEWS.md)).
 
 This document is the project's living benchmark scoreboard for **partner-dance 3D human motion reconstruction** (and the companion local CPU/NumPy performance benchmark). Every substitute or add-on candidate must be evaluated against the canonical protocol below so we never repeat rejected approaches and always compare apples-to-apples.
 
@@ -36,35 +36,64 @@ All numbers below were measured on our own takes (lead / follow). **Do not re-te
 
 ### 2a. Multi-View & Foot-Contact Runs (B2: `larissa_kadu_38`, 38.4 s)
 
-| Method / Config | Date | Follow PA22 (whole / 44–48 s) | Lead PA22 (whole) | Couple Vec (mm) | Stance Slip (`mm/s`) | Held-out 01 (px) | Status / Verdict |
+| Method / Config | Date | Follow PA22 (whole / 44–48 s) | Lead PA22 (whole) | Couple Vec (whole / 2-view, mm) | Stance Slip (`mm/s`) | Held-out 01 (px) | Status / Verdict |
 |---|---|---:|---:|---:|---:|---:|---|
 | **8-phone MAMMA (`smplx_rf2_noslip`)** | 2026-10 | ref | ref | ref | `92 / 118` | `5.6 / 7.1` (in-fit) | Reference baseline |
 | **8-phone + E2b loaded-point contact (w=0.5, 1.5 Hz)** | 2026-11-03 | — | — | — | **`35 / 63`** | +0.03/+0.05 ft px | **ADOPTED** (>= 2 phones) |
 | **7-phone LOO floor (58–62 s)** | 2026-10-19 | `8` (58–62 s) | `4` | — | — | — | Consistency floor |
-| **3-phone across `{04,06,07}` (E1 Arm C)** | 2026-11-03 | **`27.6 / 32.9`** | **`18.4`** | **`27.0`** | `113 / 204` | `8.8 / 12.4` | **RECOMMENDED capture** (-44% hidden follow vs 2 cams) |
-| **3-phone beside `{05,06,07}` (E1 Arm D)** | 2026-11-03 | `27.3 / 46.6` | `18.5` | `27.4` | `103 / 192` | `7.7 / 9.7` | Strong pelvis (`19.8/20.9 mm`) |
-| **2-phone good pair `{06,07}` (E1 Arm B)** | 2026-11-03 | `38.7 / 58.8` | `23.7` | `32.8` | `131 / 226` | `9.0 / 12.2` | Baseline 2-view; slip -> **`72 / 136`** with E2b contact term |
-| **2-phone narrow pair `{02,09}` (E1 Arm A)** | 2026-11-03 | `39.2 / 33.7` | `24.1` | `36.3` | `172 / 218` | `6.3 / 7.7` | Worse pelvis & couple vector; visibility dominated angle |
+| **3-phone across `{04,06,07}` (E1 Arm C, baseline tri)** | 2026-11-03 | **`27.6 / 32.9`** | **`18.4`** | **`29.0 / 27.0`** | `113 / 204` | `8.8 / 12.4` | **RECOMMENDED capture** (-44% hidden follow vs 2 cams) |
+| **3-phone `{04,06,07}` MAMMA `dev/v1.1.0` (`--tri-irls --tri-outlier-gate`, rf2)** | 2026-11-24 | `34.2 / 50.2` | `18.3` | `37.0 / 34.3` | `114 / 227` | `8.8 / 13.7` | **REGRESSION (+6.6 / +17.3 mm follow)** — keep `--tri-irls` OFF on 2–3 cams |
+| **3-phone `{04,06,07}` MAMMA `dev/v1.1.0` (`--tri-irls --tri-outlier-gate`, + E2b)** | 2026-11-24 | `34.1 / 50.5` | `18.5` | `37.0 / 34.6` | **`63 / 163`** | `8.8 / 13.7` | E2b cuts 3-cam slip `-45% / -28%` with zero PA22/px penalty |
+| **3-phone beside `{05,06,07}` (E1 Arm D)** | 2026-11-03 | `27.3 / 46.6` | `18.5` | `27.4` (2v) | `103 / 192` | `7.7 / 9.7` | Strong pelvis (`19.8/20.9 mm`) |
+| **2-phone good pair `{06,07}` (E1 Arm B, baseline tri)** | 2026-11-03 | `38.7 / 58.8` | `23.7` | `33.7 / 32.8` | `131 / 226` | `9.0 / 12.2` | Baseline 2-view; slip -> **`72 / 136`** with E2b (`8.9 / 12.1 px`) |
+| **2-phone `{06,07}` MAMMA `dev/v1.1.0` (`--tri-irls --tri-outlier-gate`, rf2)** | 2026-11-24 | `42.1 / 76.1` | `25.4` | `38.3 / 37.6` | `149 / 263` | `9.4 / 13.2` | **REGRESSION (+3.4 / +17.3 mm follow)** — keep `--tri-irls` OFF on 2–3 cams |
+| **2-phone `{06,07}` MAMMA `dev/v1.1.0` (`--tri-irls --tri-outlier-gate`, + E2b)** | 2026-11-24 | `42.0 / 76.0` | `25.3` | `38.7 / 37.7` | `81 / 176` | `9.4 / 13.2` | Same `--tri-irls` seed regression; E2b still cuts slip cleanly |
+| **2-phone narrow pair `{02,09}` (E1 Arm A)** | 2026-11-03 | `39.2 / 33.7` | `24.1` | `36.3` (2v) | `172 / 218` | `6.3 / 7.7` | Worse pelvis & couple vector; visibility dominated angle |
 
-### 2b. Monocular Pose & Alternate Pipelines Tested (B1: `larissa_kadu_38` phone 06, 58–62 s unless noted)
+> **Why MAMMA `dev/v1.1.0` `--tri-irls` regressed on 2–3 phones:** Cauchy IRLS reweighting (`r0 = 20 px`) relies on a multi-camera inlier majority to down-weight a bad view. With only 2–3 moving phones, cross-view residuals have no majority consensus, so IRLS down-weights valid constraints during `first_run` 3D seeding (and on `44–48 s`, `second_run`'s redescending Geman-McClure loss cannot recover the degraded follower seed). **Decision:** keep `mamma-turing` upgraded to `dev/v1.1.0` (`4ce741a`, gaining SAM 3 non-overlapping memory, mask re-acquisition, `_gate_unsupported_views`, and `_exclude_unfittable_bodies`) with `--tri-irls` **OFF by default** for sparse 2–3 phone captures.
 
-| Alternate Tested | Date | PA22 (mm) | Root-rel (mm) | Pelvis (mm) | Limb (deg) | Jitter (`mm/f^2`) | Cost | Verdict |
-|---|---|---:|---:|---:|---:|---:|---:|---|
-| **MAMMA_MONO + SAM 3D Body prior (w=0.5)** | 2026-10-19 | **`31 / 36`** | **`44 / 44`** | **`44 / 54`** | **`7 / 8`** | **`3.4 / 6.4`** | `$1.35` | **BEST monocular** (default w=0.5; hidden 44–48 s still ~`172 mm` because prior down-weighted) |
-| **SAM 3D Body (smoothed control)** | 2026-10-19 | `33 / 40` | `44 / 48` | `47 / 93` | `8 / 8` | `4.8 / 5.7` | — | Strongest per-frame prior (`81 mm` on hidden 44–48 s) |
-| **SAM 3D Body (raw, our masks + K)** | 2026-10-19 | `34 / 43` | `44 / 50` | `47 / 93` | `8 / 9` | `23 / 22` | `$1.18` | **ADOPTED as prior**; too jittery standalone |
-| **SAM-Body4D (our masks)** | 2026-10-19 | ~tie w/ 3DB | — | — | — | — | — | **Not adopted** on 58–62 s (re-test on 44–48 s optional) |
-| **MAMMA_MONO fit B (no prior)** | 2026-10-19 | `47 / 44` | `63 / 55` | `67 / 48` | `13 / 9` | `3.6 / 7.5` | `$1.38` | Superseded by fit B + 3DB prior |
-| **CloseApp** (`cand_closeapp`, refining fit B) | 2026-10-19 | `48 / 44` | `64 / 54` | `62 / 56` | `12 / 9` | `3.1 / 5.7` | `$0.23` | **REJECTED** (<1 mm change; broken proxemics prior) |
-| **Multi-HMR 2** (our mask IDs) | 2026-10-19 | `63 / 61` | `81 / 77` | `254 / 72` | `13 / 13` | `38 / 43` | `$0.10` | **REJECTED** (follow missing ~20% of frames) |
-| **Multi-HMR 2** (own tracker) | 2026-10-19 | `73 / 81` | `91 / 94` | `297 / 231` | `17 / 17` | `45 / 36` | — | **REJECTED** (28% identity swaps) |
-| **Viggle JST-2** (14 joints, free frame) | 2026-10-19 | `109 / 84` (PA14) | — | — | `21 / 17` | `10 / 10` | `$0.40` | **REJECTED** (poor hands/poses; perpetual ToS license) |
-| **PromptHMR / PromptHMR-Vid** (`john_lula`) | 2026-10 | — | — | -570..-870 mm Z | — | — | — | **REJECTED as route** (65–77% facing vs 79%; +4 swap errors on pair prompt) |
-| **GVHMR** (`john_lula`) | 2026-10 | — | — | — | — | — | — | **Not adopted as route**; useful stance cue |
-| **World Labs Atlas beta** (novel views) | 2026-10-19 | PCK@0.1 `0.19` | — | — | — | — | beta | **REJECTED for pose** (gate `0.80`); OK for single-frame focal/depth |
-| **NoPo4D** (4D novel views) | 2026-10-02 | — | — | — | — | — | local | **REJECTED** (duplicated dancers in quality gate) |
-| **NVIDIA Kimodo** (`SOMA-RP-v1.2`, 1 s gap) | 2026-10-19 | `43` follow vs `69–72` SLERP | — | — | — | — | `$0.67` | **Gap-fill only** (head error `58–67 mm` vs `22–26 mm` cubic without constraints) |
-| **ExMR** (`hmr_test` on `lucas_luiza`) | 2026-11-03 | pending Step 0 sync | — | — | — | — | — | Wired in `remote/cand_hmr/exmr_pod.py`; check laptop score before E3 |
+### 2b. Monocular Pose & Alternate Pipelines Tested — Clean Window (B1: `larissa_kadu_38` phone 06, `58–62 s`)
+
+| Alternate Tested | Date | PA22 (mm) | Root-rel (mm) | Pelvis (mm) | Limb (deg) | Jitter (`mm/f^2`) | Couple Vec (mm) | Cost / Speed | Verdict |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---|
+| **MAMMA_MONO + SAM 3D Body prior (w=0.5)** | 2026-10-19 | **`31 / 36`** | **`44 / 44`** | **`44 / 54`** | **`7 / 8`** | **`3.4 / 6.4`** | — | `$1.35` | **BEST full pipeline on clean 58–62 s** (hidden 44–48 s still ~`172 mm` when prior down-weighted) |
+| **ExMR `balanced` (Sapiens2-1B + 3DB + HaMeR, boxes only, `smoothing=none`)** | 2026-11-24 | **`34.2 / 39.3`** | `50.5 / 50.4` | `65.7 / 44.5` | `8.1 / 8.7` | **`5.8 / 7.9`** | `96.0` | `92 s` / `$0.02` | **NEW BEST STANDALONE MONOCULAR!** Beats raw 3DB on follow PA22, pelvis (-49 mm), jitter (4x smoother), & 44–48 s hidden spin; direct SMPL-X + 70–88% stance contact head |
+| **ExMR `fast` (RTMW-X + 3DB + HaMeR, boxes only, `smoothing=none`)** | 2026-11-24 | `36.0 / 41.0` | `51.4 / 49.1` | `73.7 / 48.8` | `7.6 / 9.0` | `5.9 / 7.6` | `107.6` | `93 s` / `$0.02` | Strictly dominated by `balanced` (same wall-clock time; worse occlusion robustness) |
+| **SAM 3D Body (smoothed control)** | 2026-10-19 | `33 / 40` | `44 / 48` | `47 / 93` | `8 / 8` | `4.8 / 5.7` | — | — | Strong per-frame prior (`80.1 mm` hidden 44–48 s); now trailed by ExMR standalone |
+| **SAM 3D Body (raw, our masks + K)** | 2026-10-19 | `33.7 / 42.9` | `43.9 / 49.7` | `47.1 / 93.4` | `8.2 / 8.5` | `23.2 / 21.8` | `127.3` | `$1.18` | **ADOPTED as prior**; requires slow MHR->SMPL-X Adam fit |
+| **SAM-Body4D (our masks)** | 2026-10-19 | ~tie w/ 3DB | — | — | — | — | — | — | **Not adopted** on 58–62 s |
+| **MAMMA_MONO fit B (no prior)** | 2026-10-19 | `47 / 44` | `63 / 55` | `67 / 48` | `13 / 9` | `3.6 / 7.5` | — | `$1.38` | Superseded by fit B + 3DB/ExMR prior |
+| **CloseApp** (`cand_closeapp`, refining fit B) | 2026-10-19 | `48 / 44` | `64 / 54` | `62 / 56` | `12 / 9` | `3.1 / 5.7` | — | `$0.23` | **REJECTED** (<1 mm change; broken proxemics prior) |
+| **PEAR (SIGGRAPH 2026, Apache-2.0 SMPL-X, RGB box crops)** | 2026-11-24 | `53.7 / 53.0` | `74.4 / 72.3` | `79.5 / 146.2` | `11.5 / 11.8` | `28.4 / 31.1` | `201.0` | `32 s` (15 FPS) | **Best permissive Apache-2.0 SMPL-X baseline**; trails ExMR/3DB by `14–20 mm` PA22 (do not replace 3DB/ExMR) |
+| **PEAR (gray mask-isolated crops)** | 2026-11-24 | `73.2 / 63.5` | `91.3 / 74.2` | `164.4 / 73.7` | `15.4 / 13.8` | `45.3 / 31.2` | — | `40 s` | **REJECTED** (masking background breaks PEAR's natural-RGB training distribution) |
+| **CISyn-HMR (Nov 2026, full-frame multi-person, true K)** | 2026-11-24 | `57.9 / 50.9` | `79.7 / 68.5` | **`41.6 / 70.5`** | `13.1 / 10.9` | `30.3 / 28.7` | **`92.2`** | `14 s` (17 FPS) | **BEST multi-person pelvis & clean couple vector!** Beats 3DB pelvis (`-5.5 / -22.9 mm`) without masks/boxes; trails 3DB/ExMR on pose (`+11–24 mm`). Great relative-depth cue |
+| **CISyn-HMR (raw predicted FoV)** | 2026-11-24 | `57.9 / 50.9` | `79.7 / 68.5` | `636 / 649` | `13.1 / 10.9` | `30.3 / 28.7` | — | `14 s` | Must rescale Z with true phone `K` (`f_ratio = 0.854`) |
+| **Multi-HMR 2** (our mask IDs) | 2026-10-19 | `63 / 61` | `81 / 77` | `254 / 72` | `13 / 13` | `38 / 43` | — | `$0.10` | **REJECTED** (superseded by CISyn-HMR & ExMR) |
+| **SAT-HMR (`sat_644.pth`, CVPR 2025, Apache-2.0, true K)** | 2026-11-24 | `74.9 / 59.6` | `98.6 / 85.0` | `115.4 / 265.5` | `16.2 / 11.7` | `26.5 / 32.8` | `169.0` | `11 s` (22 FPS) | **REJECTED** (CISyn-HMR improves PA22 `-17/-9 mm` and pelvis `-74/-195 mm` on the same architecture) |
+| **Multi-HMR 2** (own tracker) | 2026-10-19 | `73 / 81` | `91 / 94` | `297 / 231` | `17 / 17` | `45 / 36` | — | — | **REJECTED** (28% identity swaps) |
+| **Viggle JST-2** (14 joints, free frame) | 2026-10-19 | `109 / 84` (PA14) | — | — | `21 / 17` | `10 / 10` | — | `$0.40` | **REJECTED** (poor hands/poses; perpetual ToS license) |
+| **PromptHMR / PromptHMR-Vid** (`john_lula`) | 2026-10 | — | — | -570..-870 mm Z | — | — | — | — | **REJECTED as route** (65–77% facing vs 79%; +4 swap errors on pair prompt) |
+| **GVHMR** (`john_lula`) | 2026-10 | — | — | — | — | — | — | — | **Not adopted as route**; useful stance cue |
+| **World Labs Atlas beta** (novel views) | 2026-10-19 | PCK@0.1 `0.19` | — | — | — | — | — | beta | **REJECTED for pose** (gate `0.80`); OK for single-frame focal/depth |
+| **NoPo4D** (4D novel views) | 2026-10-02 | — | — | — | — | — | — | local | **REJECTED** (duplicated dancers in quality gate) |
+| **NVIDIA Kimodo** (`SOMA-RP-v1.2`, 1 s gap) | 2026-10-19 | `43` follow vs `69–72` SLERP | — | — | — | — | — | `$0.67` | **Gap-fill only** (head error `58–67 mm` vs `22–26 mm` cubic without constraints) |
+
+### 2c. Monocular Occlusion Stress Test (B1: `larissa_kadu_38` phone 06, `44–48 s` hidden follower spin)
+
+Measured on the exact 120 frames of `44–48 s` (phone `06`, reference clock), plus the **43 most occluded follower frames** (lowest SAM 2.1 `mask_px`, max `14,494 px`):
+
+| Model (2026-11-24 sweep + 3DB ref) | PA22 (mm, L/F) | Hidden-43 Follow PA22 (med / p90, mm) | Root-rel (mm, L/F) | Pelvis World (mm, L/F) | Couple Vec (med / p90, mm) | Jitter (`mm/f^2`, L/F) | Det (F / 43 hid) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **ExMR `balanced` (Sapiens2-1B + 3DB + HaMeR)** | **`28.4` / `68.1`** | **`74.4 / 87.1`** | `45.3` / **`65.3`** | `122.4` / **`58.2`** | **`128.2 / 221.2`** | **`5.1 / 7.0`** | `43 / 43` |
+| **ExMR `fast` (RTMW-X + 3DB + HaMeR)** | `28.8 / 70.6` | `91.7 / 112.0` | `46.3 / 81.1` | `123.8 / 83.6` | `115.1 / 718.9` | `5.5 / 8.5` | `43 / 43` |
+| **SAM 3D Body (raw, our masks + K)** | `32.4` / **`61.2`** | `80.1 / 145.4` | **`44.6`** / `79.6` | **`43.1`** / `225.0` | `283.9 / 450.0` | `14.1 / 39.5` | `43 / 43` |
+| **PEAR (Apache-2.0, RGB box crops)** | `45.9 / 90.9` | `116.9 / 178.9` | `58.1 / 117.2` | `76.0 / 117.0` | `140.6 / 585.1` | `19.7 / 56.4` | `43 / 43` |
+| **CISyn-HMR (Nov 2026, full-frame, true K)** | `46.1 / 86.8` | `149.1 / 287.3` | `59.9 / 103.8` | `55.5 / 172.5` | `216.5 / 3648` | `21.5 / 45.9` | `37 / 43` |
+| **SAT-HMR (`sat_644.pth`, Apache-2.0, true K)** | `70.1 / 81.5` | `168.7 / 169.8` | `82.0 / 106.4` | `155.9 / 340.9` | `297.4 / 493.6` | `24.1 / 41.7` | `4 / 43` |
+| **PEAR (gray mask-isolated crops)** | `45.1 / 144.3` | `181.5 / 208.7` | `61.0 / 269.3` | `55.0 / 1776` | — | `21.8 / 189.5` | `43 / 43` |
+
+- **ExMR foot-contact head (`static_conf_logits`) vs 8-phone reference stance:** `70–88%` per-foot accuracy across lead & follow on both `58–62 s` (`0.70/0.88` lead, `0.78/0.72` follow) and `44–48 s` (`0.80/0.83` lead, `0.70/0.72` follow) — well-calibrated stance duty cycle (`0.35–0.60` vs ref `0.37–0.58`), making it a strong drop-in stance cue for monocular `pose_refine`.
+- **FlowHMR (`flowhmr_latest`, Apache-2.0):** Deferred in this sweep because V2M inference requires AMASS `smplh_amass_neutral` (`assets/body_models/smplh/neutral/model.npz`), which is not on disk locally (only `SMPLH_male.pkl` / `SMPLH_female.pkl` are present).
 
 *(Appearance/hair tested separately: **LHM++** adopted — 12.6 dB PSNR vs 11.2 dB mesh bake; **DiffLocks** rejected — length ~half of real hair.)*
 
@@ -138,11 +167,8 @@ Verified against live GitHub and Hugging Face APIs on **2026-11-24**. Projects m
 
 ## 4. Recommended Next Benchmark Queue (Ordered by Expected ROI)
 
-1. **Upgrade MAMMA fork to `cuevhv/mamma@dev/v1.1.0`** (`dabbb15a`, 2026-11-10) and benchmark on **B2** (`{06,07}` and `{04,06,07}`): `--tri-irls`, `--tri-outlier-gate`, and mask re-acquisition.
-2. **Complete E3 (one-phone hidden follower) + E4 (two-view SAM 3D Body prior)** on **B1/B2** using our existing `cand_fitb` + `sam3d_body` stack, plus check Step 0 **ExMR** score on **B3** (`lucas_luiza`).
-3. **Evaluate the 3 strongest NEW released substitutes on B1 (`larissa_kadu_38` phone 06, `58–62 s` + `44–48 s`):**
-   - **`Pixel-Talk/PEAR`** (Apache-2.0, 100 FPS SMPL-X): cheap A/B against SAM 3D Body as a fast per-frame prior.
-   - **`yfde/CISyn`** (Nov 2026 close-interaction SMPL-X): inspect/test specifically on the `44–48 s` close embrace & hidden spin!
-   - **`surtantheta/UniCon3R`** (Apache-2.0, contact-aware 4D) & **`flowhmr/flowhmr`** (Nov 22 update, Apache-2.0): test foot-grounding & stance contact cue quality.
+1. **Test `ExMR` (`balanced`) as the drop-in prior for `MAMMA_MONO` (E3) and 2-phone MAMMA (E4):** ExMR already beats standalone SAM 3D Body on hidden-43-frame PA22 (`74.4` vs `80.1 mm`, p90 `87.1` vs `145.4 mm`), follow pelvis (`44.5 / 58.2` vs `93.4 / 225.0 mm`), couple vector (`128.2` vs `283.9 mm`), and raw jitter (`5.1–7.9` vs `14–40`), outputs direct SMPL-X (eliminating the slow MHR→SMPL-X Adam fit), and provides a `70–88%`-accurate foot-contact head (`static_conf_logits`).
+2. **Test `CISyn-HMR` (`true K`) as a lightweight multi-person relative-depth / pelvis-order initializer:** Its full-frame couple vector (`92.2 mm` on `58–62 s`) and pelvis (`41.6 / 70.5 mm`) outperform single-crop priors without requiring masks or boxes (`17 FPS`).
+3. **Evaluate `surtantheta/UniCon3R` (Apache-2.0, contact-aware 4D) & `flowhmr/flowhmr` (once `smplh_amass_neutral` is placed on `hm-farm`)** on B1 foot-grounding & stance contact.
 4. **Run E5 (masks in embrace)** comparing **d4sm** and **SAM 3.1** (`facebookresearch/sam3`, Nov 17 update) on `larissa_kadu_38` phone 06 + `lucas_luiza` Steadicam drops.
-5. **Anchor B2 on true ground truth (B5):** run 2- vs 3-camera subsets on **MammaEval-Dance** once credentials are supplied.
+5. **Anchor B2 on true ground truth (B5):** run 2- vs 3-camera subsets on **MammaEval-Dance** once credentials are supplied. *(Keep MAMMA `dev/v1.1.0` `--tri-irls` OFF on 2–3 phone sparse captures per our 2026-11-24 B2 finding.)*
