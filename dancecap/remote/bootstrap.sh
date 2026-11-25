@@ -15,14 +15,14 @@
 #   dancers  SAM 2.1 (facebookresearch/sam2 at the commit installed locally, 2b90b9f) + hydra-core/iopath for the
 #            dancers stage on a pod (dancecap.dancers_pod); its optional CUDA post-processing op is built
 #            for sm_80/sm_90 when possible (SAM2_BUILD_ALLOW_ERRORS=1)
-#   cameras  cameras stage on a pod (dancecap.front_pod): pycolmap 4.2.1 (CPU wheel, as locally) + LightGlue/ALIKED at the
-#            local commit (eb42fee) + kornia
+#   cameras  cameras stage on a pod (dancecap.front_pod): pycolmap 4.2.1 (CPU wheel, as locally) + LightGlue/ALIKED at
+#            commit 5a650c4 + kornia
 #   ma2d     MAMMA ma_2d inference (landmarks/run_ma_2d.py) on a pod: the lightning / albumentations / omegaconf stack it
 #            imports, pinned to the local .venv-nopo4d versions (numpy held at 1.26.4)
 #   ffmpeg   ffmpeg + ffprobe for jobs that decode video (the image has neither; 2026-10-21 trial: 2 sessions lost, one hung):
 #            a static build (BtbN n8.1 = the local 8.1, else johnvansickle's release) fetched in the BACKGROUND while
 #            base installs, Ubuntu's apt ffmpeg 4.4 as the fallback (dancecap.ingest handles both)
-#   open3d   open3d 0.19.0 alone (physics_body.segment_masses): the blinker workaround of 'room' without gsplat / xatlas
+#   open3d   open3d 0.20.0 alone (physics_body.segment_masses): the blinker workaround of 'room' without gsplat / xatlas
 #   check    import checks (torch.cuda, smplx, pytorch_sdf, gsplat, open3d, pyrender/EGL, ffmpeg) -> $STATE/check.json
 #
 # Installs go through uv (2026-10-22 probe on a 4090 pod, cold cache: base + mamma + open3d with torch 2.5.1+cu124 in 11 s,
@@ -272,23 +272,23 @@ feature_open3d() {
   # cannot be uninstalled by pip (2026-10-21 trial: 2 analyses sessions lost to this). numpy / torch held by constraints.
   local c; c=$(_constraints)
   pipq --ignore-installed "blinker>=1.6" || return 1
-  pip_pinned -c "$c" open3d==0.19.0 || return 1
+  pip_pinned -c "$c" open3d==0.20.0 || return 1
   "$PY" -c "import open3d; print('[bootstrap] open3d', open3d.__version__)" || return 1
 }
 
 # each feature's PyPI pins: the feature installs them itself, and the prefetch installs every requested feature's at once
 PINS_base=(numpy==1.26.4 scipy==1.17.1 opencv-python-headless==4.11.0.86 PyYAML==6.0.3 tqdm pillow matplotlib==3.11.1
-           smplx==0.1.28 trimesh==5.1.0 ninja jaxtyping rich)
-PINS_mamma=(pandas plotly==7.0.0 scenepic==1.1.2 pyrender==0.1.45 PyOpenGL==3.1.0 kornia==0.8.3 imageio-ffmpeg scikit-learn
+           smplx==0.1.28 trimesh==5.2.2 ninja jaxtyping rich)
+PINS_mamma=(pandas plotly==7.0.0 scenepic==1.1.2 pyrender==0.1.45 PyOpenGL==3.1.0 kornia==0.9.2 imageio-ffmpeg scikit-learn
             loguru einops munkres yacs hydra-core psutil "setuptools<81")
-PINS_open3d=("blinker>=1.6" open3d==0.19.0)
-PINS_room=("blinker>=1.6" open3d==0.19.0 xatlas==0.0.11 plyfile==1.1)
+PINS_open3d=("blinker>=1.6" open3d==0.20.0)
+PINS_room=("blinker>=1.6" open3d==0.20.0 xatlas==0.0.11 plyfile==1.1)
 PINS_gsplat=(plyfile==1.1)
 PINS_dancers=("hydra-core>=1.3.2" "iopath>=0.1.10")
-PINS_cameras=(pycolmap==4.2.1 kornia==0.8.3)
+PINS_cameras=(pycolmap==4.2.1 kornia==0.9.2)
 PINS_ma2d=(pytorch-lightning==2.0.0 torchmetrics==1.9.0 lightning-utilities==0.15.3 omegaconf==2.3.1 python-dotenv==1.2.3
            loguru==0.7.3 webdataset==1.0.2 wandb==0.29.0 scikit-image==0.26.0 albumentations==1.4.24 albucore==0.0.23
-           librosa==0.11.0 yacs==0.1.8 einops==0.8.2 kornia==0.8.3 huggingface_hub nvidia-ml-py lz4 zstandard)
+           librosa==0.11.0 yacs==0.1.8 einops==0.8.2 kornia==0.9.2 huggingface_hub nvidia-ml-py lz4 zstandard)
 
 # ONE uv call for the pins of every requested feature not done yet (+ the torch triple with base): uv resolves and
 # downloads them all at once. Advisory: when it fails, each feature installs its own pins as before.
@@ -357,7 +357,7 @@ feature_room() {
   apt_wait || { log "apt failed"; return 1; }
   # open3d -> dash -> flask -> blinker>=1.6, but Ubuntu ships a distutils blinker 1.4 pip cannot uninstall
   pipq --ignore-installed "blinker>=1.6" || return 1
-  pip_pinned open3d==0.19.0 xatlas==0.0.11 plyfile==1.1 || return 1
+  pip_pinned open3d==0.20.0 xatlas==0.0.11 plyfile==1.1 || return 1
   install_wheel_or_build gsplat "--no-binary gsplat gsplat==1.5.3" || return 1
   "$PY" -c "import gsplat; from gsplat.cuda._backend import _C; assert _C is not None; print('[bootstrap] gsplat', gsplat.__version__, 'CUDA ext ok')"
 }
@@ -385,8 +385,8 @@ _constraints() {
 
 feature_cameras() {
   local c; c=$(_constraints)
-  pipq -c "$c" pycolmap==4.2.1 kornia==0.8.3 || return 1
-  pipq -c "$c" --no-deps "git+https://github.com/cvg/LightGlue@eb42fee2d71449efb0aa5c10549752b5d75384d8" || return 1
+  pipq -c "$c" pycolmap==4.2.1 kornia==0.9.2 || return 1
+  pipq -c "$c" --no-deps "git+https://github.com/cvg/LightGlue@5a650c444718caffc2669dc0094cde908f42dd73" || return 1
   "$PY" -c "import pycolmap, lightglue; from lightglue import ALIKED, LightGlue; print('[bootstrap] pycolmap', pycolmap.__version__, 'lightglue ok')"
 }
 
@@ -394,7 +394,7 @@ feature_ma2d() {
   local c; c=$(_constraints)
   pipq -c "$c" pytorch-lightning==2.0.0 torchmetrics==1.9.0 lightning-utilities==0.15.3 omegaconf==2.3.1 \
       python-dotenv==1.2.3 loguru==0.7.3 webdataset==1.0.2 wandb==0.29.0 scikit-image==0.26.0 albumentations==1.4.24 \
-      albucore==0.0.23 librosa==0.11.0 yacs==0.1.8 einops==0.8.2 kornia==0.8.3 huggingface_hub nvidia-ml-py lz4 \
+      albucore==0.0.23 librosa==0.11.0 yacs==0.1.8 einops==0.8.2 kornia==0.9.2 huggingface_hub nvidia-ml-py lz4 \
       zstandard || return 1
   "$PY" -c "import pytorch_lightning, albumentations, omegaconf, kornia, skimage, librosa, webdataset; print('[bootstrap] ma2d stack ok')"
 }
