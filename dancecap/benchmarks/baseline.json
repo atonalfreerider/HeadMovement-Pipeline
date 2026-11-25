@@ -1,0 +1,98 @@
+{
+  "schema": "dancecap.benchmark/1",
+  "python": "3.12.16",
+  "numpy": "1.26.4",
+  "platform": "Linux-7.0.0-44-generic-x86_64-with-glibc2.43",
+  "benchmarks": {
+    "axis_angle_to_matrix_1800x55": {
+      "median_ms": 5.044,
+      "min_ms": 4.842,
+      "max_ms": 5.109,
+      "repeats": 5
+    },
+    "forward_kinematics_1800x55": {
+      "median_ms": 21.477,
+      "min_ms": 21.23,
+      "max_ms": 21.674,
+      "repeats": 5
+    },
+    "element_world_1800x55": {
+      "median_ms": 19.219,
+      "min_ms": 19.101,
+      "max_ms": 19.415,
+      "repeats": 5
+    },
+    "lbs_points_fullmesh_64f": {
+      "median_ms": 63.546,
+      "min_ms": 62.892,
+      "max_ms": 64.61,
+      "repeats": 5
+    },
+    "lbs_points_sole_1800f": {
+      "median_ms": 40.183,
+      "min_ms": 40.125,
+      "max_ms": 40.701,
+      "repeats": 5
+    },
+    "posed_mesh_com_128f": {
+      "median_ms": 299.374,
+      "min_ms": 297.354,
+      "max_ms": 302.694,
+      "repeats": 5
+    },
+    "closed_body_faces_20k": {
+      "median_ms": 10.471,
+      "min_ms": 10.411,
+      "max_ms": 10.573,
+      "repeats": 5
+    },
+    "block_bootstrap_900x3_200": {
+      "median_ms": 16.543,
+      "min_ms": 16.449,
+      "max_ms": 16.809,
+      "repeats": 5
+    },
+    "block_bootstrap_900x165_50": {
+      "median_ms": 85.761,
+      "min_ms": 84.59,
+      "max_ms": 88.186,
+      "repeats": 5
+    },
+    "partner_connections_1800f": {
+      "median_ms": 2.933,
+      "min_ms": 2.348,
+      "max_ms": 3.625,
+      "repeats": 5
+    },
+    "signed_distance_polygon_1800f": {
+      "median_ms": 39.657,
+      "min_ms": 39.332,
+      "max_ms": 40.266,
+      "repeats": 5
+    },
+    "fit_plane_ransac_8000pts": {
+      "median_ms": 38.038,
+      "min_ms": 37.492,
+      "max_ms": 47.101,
+      "repeats": 5
+    },
+    "triangulate_400x8cams": {
+      "median_ms": 13.327,
+      "min_ms": 13.284,
+      "max_ms": 13.332,
+      "repeats": 5
+    },
+    "runs_of_10k_x100": {
+      "median_ms": 10.297,
+      "min_ms": 10.22,
+      "max_ms": 10.755,
+      "repeats": 5
+    },
+    "contact_point_speed_1800f": {
+      "median_ms": 12.614,
+      "min_ms": 12.373,
+      "max_ms": 12.804,
+      "repeats": 5
+    }
+  }
+}
