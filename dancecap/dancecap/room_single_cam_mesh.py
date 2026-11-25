@@ -17,6 +17,7 @@ import numpy as np
 
 from . import room_single_cam as RS
 from .cameras import ptz_feats as F
+from .common import write_obj
 
 SIZE, FPS = RS.SIZE, RS.FPS
 MAX_FLOOR_TEXEL_DISTANCE_M = 11.0
@@ -92,19 +93,6 @@ def fit_planes(cl: dict) -> dict:
                      "per_frame_mad_m": float(1.4826 * np.median(np.abs(np.array(per) - np.median(per)))) if per else None,
                      "n_points": int(sel.sum()), "n_frames": len(per), "normal_azimuth_deg_median": float(np.median(az))}
     return out
-
-
-def write_obj(path: Path, groups: dict, textures: dict) -> None:
-    """groups: {name: (V (n,3), UV (n,2), F (m,3))}; one OBJ + MTL with map_Kd per group (CONTRACTS.md room/room_mesh.obj: usemtl floor / room)."""
-    lines = [f"mtllib {path.stem}.mtl"]
-    base = 0
-    for name, (V, UV, Fc) in groups.items():
-        lines += [f"o {name}"] + [f"v {x:.5f} {y:.5f} {z:.5f}" for x, y, z in V] + [f"vt {u:.6f} {v:.6f}" for u, v in UV]
-        lines.append(f"usemtl {name}")
-        lines += [f"f {a + 1 + base}/{a + 1 + base} {b + 1 + base}/{b + 1 + base} {c + 1 + base}/{c + 1 + base}" for a, b, c in Fc]
-        base += len(V)
-    path.write_text("\n".join(lines) + "\n")
-    path.with_suffix(".mtl").write_text("".join(f"newmtl {n}\nKd 1 1 1\nmap_Kd {tex}\n" for n, tex in textures.items()))
 
 
 def grid_mesh(origin, du, dv, nu: int, nv: int):

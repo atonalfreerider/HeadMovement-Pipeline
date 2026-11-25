@@ -53,6 +53,8 @@ from email.utils import formatdate
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from ...common import parse_range
+
 from ...take import PACKAGE_ROOT
 from . import asr
 from .pipeline import NarrationSettings, keep_previous, merge_segments, process
@@ -69,31 +71,8 @@ mimetypes.add_type("video/mp4", ".mp4")
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# HTTP Range
+# HTTP Range (parse_range imported from dancecap.common)
 # ---------------------------------------------------------------------------------------------------------------
-
-def parse_range(header: str | None, size: int):
-    """None (no / ignored range: send everything), 'unsatisfiable', or (start, end) inclusive."""
-    if not header:
-        return None
-    m = re.fullmatch(r"\s*bytes\s*=\s*(\d*)\s*-\s*(\d*)\s*", header)
-    if not m:
-        return None  # multi-range or malformed: a server may ignore Range (RFC 9110 14.2)
-    a, b = m.groups()
-    if a == "" and b == "":
-        return None
-    if a == "":
-        n = int(b)
-        if n == 0 or size == 0:
-            return "unsatisfiable"
-        return max(0, size - n), size - 1
-    start = int(a)
-    if start >= size:
-        return "unsatisfiable"
-    end = int(b) if b else size - 1
-    if end < start:
-        return None
-    return start, min(end, size - 1)
 
 
 def file_response(path: Path, range_header: str | None, head: bool = False, mimetype: str | None = None):

@@ -187,7 +187,7 @@ def triangulate_pair(Ra, ta, Ka, ka, xa, Rb, tb, Kb, kb, xb) -> np.ndarray:
     ua, ub = undistort_norm(xa, Ka, ka), undistort_norm(xb, Kb, kb)
     Pa, Pb = np.hstack([Ra, ta[:, None]]), np.hstack([Rb, tb[:, None]])
     A = np.stack([ua[:, :1] * Pa[2] - Pa[0], ua[:, 1:] * Pa[2] - Pa[1], ub[:, :1] * Pb[2] - Pb[0], ub[:, 1:] * Pb[2] - Pb[1]], 1)
-    _, _, vt = np.linalg.svd(A)
+    _, _, vt = np.linalg.svd(A, full_matrices=False)
     X = vt[:, -1]
     return X[:, :3] / np.where(np.abs(X[:, 3:]) < 1e-12, 1e-12, X[:, 3:])
 

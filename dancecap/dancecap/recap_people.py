@@ -231,7 +231,7 @@ def dlt_joints(U: np.ndarray, ok: np.ndarray, Pm: np.ndarray) -> np.ndarray:
         w = ok[v].astype(float)[:, None]
         rows[:, 2 * v] = w * (U[v, :, :1] * Pm[v, 2] - Pm[v, 0])
         rows[:, 2 * v + 1] = w * (U[v, :, 1:] * Pm[v, 2] - Pm[v, 1])
-    _, _, vt = np.linalg.svd(rows)
+    _, _, vt = np.linalg.svd(rows, full_matrices=False)
     Xh = vt[:, -1, :]
     X = Xh[:, :3] / np.where(np.abs(Xh[:, 3:]) < 1e-12, 1e-12, Xh[:, 3:])
     X[ok.sum(0) < 2] = np.nan

@@ -87,6 +87,7 @@ from scipy.signal import butter, filtfilt
 from scipy.spatial.transform import Rotation as Rot
 
 from . import physics_body as pb
+from .common import runs_of
 from .take import PACKAGE_ROOT
 
 ROLES = ("lead", "follow")
@@ -116,24 +117,9 @@ def filter_rotations(aa: np.ndarray, fc: float, fs: float) -> np.ndarray:
     return Rot.from_quat(qf).as_rotvec()
 
 
-def runs_of(m: np.ndarray, min_len: int = 1) -> list[tuple[int, int]]:
-    out, i = [], 0
-    while i < len(m):
-        if m[i]:
-            j = i
-            while j + 1 < len(m) and m[j + 1]:
-                j += 1
-            if j - i + 1 >= min_len:
-                out.append((i, j))
-            i = j + 1
-        else:
-            i += 1
-    return out
-
-
 def fk(body, z) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     R, p = pb.forward_kinematics(body, pb.full_pose(z), np.asarray(z["transl"], float))
-    return R, p, np.einsum("tjab,jb->tja", R, body.j_rest) + p
+    return R, p, (R @ body.j_rest[..., None])[..., 0] + p
 
 
 def soles(body, R, p, idx) -> dict:

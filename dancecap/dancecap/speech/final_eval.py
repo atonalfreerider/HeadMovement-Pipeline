@@ -17,6 +17,7 @@ import json
 from collections import defaultdict
 from pathlib import Path
 
+from ..common import levenshtein as _lev
 from . import fuse_eval as FE
 from .fuse import FILLERS
 
@@ -46,14 +47,7 @@ def _bin_p_wrong(share: float, bins: list[dict]) -> float:
     return 0.02
 
 
-def _lev(a: list[str], b: list[str]) -> int:
-    prev = list(range(len(b) + 1))
-    for i, x in enumerate(a, 1):
-        cur = [i]
-        for j, y in enumerate(b, 1):
-            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (x != y)))
-        prev = cur
-    return prev[-1]
+# _lev imported from dancecap.common.levenshtein
 
 
 def span_effects(final: dict, consensus: dict, hyps: list, pad: float = 0.3) -> dict:

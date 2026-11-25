@@ -53,6 +53,8 @@ from pathlib import Path
 
 import numpy as np
 
+from ..common import runs_of
+
 from ..take import PACKAGE_ROOT, WORKSPACE
 
 TAKE, CAM = "john_lula", "01"
@@ -644,20 +646,7 @@ def do_stitch() -> dict:
     return prov
 
 
-def runs_of(m: np.ndarray) -> list[tuple[int, int]]:
-    idx = np.flatnonzero(np.asarray(m, bool))
-    out, s = [], None
-    for i in idx:
-        if s is None:
-            s = p = i
-        elif i == p + 1:
-            p = i
-        else:
-            out.append((int(s), int(p)))
-            s = p = i
-    if s is not None:
-        out.append((int(s), int(p)))
-    return out
+# runs_of imported from dancecap.common
 
 
 def heading_path(fit_yaw: np.ndarray, prior_yaw: np.ndarray, a: int, b: int) -> np.ndarray:

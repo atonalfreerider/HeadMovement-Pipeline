@@ -26,6 +26,7 @@ from pathlib import Path
 from . import demo_export as de
 from . import export_unity as eu
 from . import recap_export as re_
+from .common import patch_capture_json
 from .take import PACKAGE_ROOT, Take
 
 TAKE = "john_lula"
@@ -109,18 +110,6 @@ def reliability_meta(work: Path, take: Take | None = None) -> dict:
     return {"camera": f"{n} views triangulated ({what})", "provisional": True,
             "low_confidence": lc.intervals(work, eu.resolve_smplx_dir(take.name)[0]), "monocular": False, "views": views,
             **({"single_view_s": mono} if mono else {})}
-
-
-def patch_capture_json(dirs: list[Path], extra_provenance: dict) -> list[str]:
-    done = []
-    for d in dirs:
-        p = d / "capture.json"
-        if p.exists():
-            m = json.loads(p.read_text(encoding="utf-8"))
-            m.setdefault("provenance", {}).update(extra_provenance)
-            p.write_text(json.dumps(m, indent=2), encoding="utf-8")
-            done.append(str(p))
-    return done
 
 
 def export(capture: str = CAPTURE, install: bool = True, avatars: bool = False, audio: Path | None = None, no_audio: bool = False) -> dict:

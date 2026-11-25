@@ -31,6 +31,7 @@ from .cameras import twocam_solve as S
 from .cameras import twocam_vertical as TV
 from .cameras import twocam_world as TW
 from .cameras import world as WD
+from .common import write_obj
 from .take import PACKAGE_ROOT
 
 TAKE = "carlos_aline"
@@ -418,19 +419,6 @@ def stage_model(a) -> dict:
     ROOM_DIR.mkdir(parents=True, exist_ok=True)
     (ROOM_DIR / "room_model.json").write_text(json.dumps(_jsonable(model), indent=1))
     return model
-
-
-def write_obj(path: Path, groups: dict, textures: dict) -> None:
-    """groups: {name: (V (n,3), UV (n,2), F (m,3) int)}; one OBJ + MTL with map_Kd per group (CONTRACTS.md room/room_mesh.obj)."""
-    lines = [f"mtllib {path.stem}.mtl"]
-    base = 0
-    for name, (V, UV, Fc) in groups.items():
-        lines += [f"o {name}"] + [f"v {x:.5f} {y:.5f} {z:.5f}" for x, y, z in V] + [f"vt {u:.6f} {v:.6f}" for u, v in UV]
-        lines.append(f"usemtl {name}")
-        lines += [f"f {a + 1 + base}/{a + 1 + base} {b + 1 + base}/{b + 1 + base} {c + 1 + base}/{c + 1 + base}" for a, b, c in Fc]
-        base += len(V)
-    path.write_text("\n".join(lines) + "\n")
-    path.with_suffix(".mtl").write_text("".join(f"newmtl {n}\nKd 1 1 1\nmap_Kd {tex}\n" for n, tex in textures.items()))
 
 
 def grid_mesh(origin: np.ndarray, du: np.ndarray, dv: np.ndarray, nu: int, nv: int, flip: bool = False):

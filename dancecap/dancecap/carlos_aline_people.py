@@ -484,7 +484,7 @@ def tri_cost(ua: np.ndarray, ca: np.ndarray, Pa: np.ndarray, ub: np.ndarray, cb:
     errs = []
     for j in np.flatnonzero(ok):
         A = np.stack([ua[j, 0] * Pa[2] - Pa[0], ua[j, 1] * Pa[2] - Pa[1], ub[j, 0] * Pb[2] - Pb[0], ub[j, 1] * Pb[2] - Pb[1]])
-        X = np.linalg.svd(A)[2][-1]
+        X = np.linalg.svd(A, full_matrices=False)[2][-1]
         X = X / X[3] if abs(X[3]) > 1e-12 else X
         ea = Pa @ X
         eb = Pb @ X

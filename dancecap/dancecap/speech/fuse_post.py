@@ -23,6 +23,7 @@ from pathlib import Path
 
 import numpy as np
 
+from ..common import levenshtein as fuse_lev_words
 from . import fuse
 from .fuse import FILLERS, Consensus, ENGINE_SHORT
 
@@ -302,14 +303,7 @@ def medoid_reading(C: Consensus, t0: float, t1: float, pad: float = 0.2, min_sup
     return {"hyp": h.short, "toks": toks, "n_readings": len(readings), "support": support, "score": best_score}
 
 
-def fuse_lev_words(a: list[str], b: list[str]) -> int:
-    prev = list(range(len(b) + 1))
-    for i, x in enumerate(a, 1):
-        cur = [i]
-        for j, y in enumerate(b, 1):
-            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (x != y)))
-        prev = cur
-    return prev[-1]
+# fuse_lev_words imported from dancecap.common.levenshtein
 
 
 def fill_interjections(words: list[dict], spk: list[dict], wins: list[dict], C: Consensus, naming_conf: float, names: dict, glossary: dict,

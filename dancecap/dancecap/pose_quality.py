@@ -45,11 +45,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import warnings
 from pathlib import Path
 
 import numpy as np
 
 from . import physics_body as pb
+from .common import runs_of
 from .take import PACKAGE_ROOT, Take
 
 ROLES = ("lead", "follow")
@@ -60,7 +62,11 @@ JOINTS = {"pelvis": 0, "left_ankle": 7, "right_ankle": 8, "left_foot": 10, "righ
 
 
 def load(d: Path) -> dict:
-    return {r: dict(np.load(d / f"{r}.npz", allow_pickle=True)) for r in ROLES}
+    out = {}
+    for r in ROLES:
+        with np.load(d / f"{r}.npz", allow_pickle=True) as z:
+            out[r] = {k: z[k] for k in z.files}
+    return out
 
 
 def grid_dirs(work: Path) -> tuple[Path, Path]:
@@ -72,11 +78,9 @@ def grid_dirs(work: Path) -> tuple[Path, Path]:
 def _med(e: np.ndarray, ok: np.ndarray) -> np.ndarray:
     """(T, N) errors + mask -> (T,) median over the visible points (NaN below 3)."""
     x = np.where(ok, e, np.nan)
-    with np.errstate(all="ignore"):
-        import warnings
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", RuntimeWarning)
-            m = np.nanmedian(x, axis=1)
+    with np.errstate(all="ignore"), warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        m = np.nanmedian(x, axis=1)
     return np.where(ok.sum(1) >= 3, m, np.nan)
 
 
@@ -146,21 +150,6 @@ def dilate(m: np.ndarray, n: int) -> np.ndarray:
     return np.convolve(m.astype(float), np.ones(2 * n + 1), "same") > 0
 
 
-def runs_of(m: np.ndarray, min_len: int = 1) -> list[tuple[int, int]]:
-    out, i = [], 0
-    while i < len(m):
-        if m[i]:
-            j = i
-            while j + 1 < len(m) and m[j + 1]:
-                j += 1
-            if j - i + 1 >= min_len:
-                out.append((i, j))
-            i = j + 1
-        else:
-            i += 1
-    return out
-
-
 def sole_kin(z: dict) -> dict:
     """Plain-LBS kinematics of the soles: per foot the sole points (T, n, 3), their lowest height and centre, the
     55 FK joints."""
@@ -168,7 +157,7 @@ def sole_kin(z: dict) -> dict:
     pose = pb.full_pose(z)
     T = len(pose)
     R, p = pb.forward_kinematics(body, pose, np.asarray(z["transl"], float).reshape(T, 3))
-    k = {"t": np.asarray(z["t"], float), "J": np.einsum("tjab,jb->tja", R, body.j_rest) + p, "body": body,
+    k = {"t": np.asarray(z["t"], float), "J": (R @ body.j_rest[..., None])[..., 0] + p, "body": body,
          "pts": {}, "sole": {}, "cen": {}}
     for f in FEET:
         pts = pb.lbs_points(body, R, p, body.sole_vertices(f, 0.02))
@@ -197,7 +186,9 @@ def contact_point_speed(k: dict, f: str) -> np.ndarray:
     in the first frame (the same vertices in both frames)."""
     pts = k["pts"][f]
     S = pts[:-1, :, 1] <= k["sole"][f][:-1, None] + 0.01
-    d = np.linalg.norm(np.diff(pts[..., [0, 2]], axis=0), axis=-1) / np.diff(k["t"])[:, None]
+    dx = pts[1:, :, 0] - pts[:-1, :, 0]
+    dz = pts[1:, :, 2] - pts[:-1, :, 2]
+    d = np.sqrt(dx * dx + dz * dz) / np.diff(k["t"])[:, None]
     return _med(d, S | (S.sum(1, keepdims=True) < 3))  # a 1-2 vertex contact: all sole vertices of the frame
 
 
@@ -224,6 +215,7 @@ def slip_and_displacement(z: dict, k: dict, zref: dict | None, kref: dict, frame
     sl = {"reference_stance": "own-stance rule (sole centre < 0.25 m/s, within 3 cm of the lower foot) on the "
                               "reference fit: the same frames for every variant",
           "contact_point_speed_mm_s": {}, "ref_run_drift_mm": {}}
+    drifts = {}
     for i, f in enumerate(FEET):
         v = contact_point_speed(k, f)
         both = rst[f][1:] & rst[f][:-1]
@@ -238,9 +230,10 @@ def slip_and_displacement(z: dict, k: dict, zref: dict | None, kref: dict, frame
             row["ref_stance_not_pinned"] = mm_tail(v[both & ~pb_])
         sl["contact_point_speed_mm_s"][f] = row
         d = run_drift(k["cen"][f], rst[f])
+        drifts[f] = d
         sl["ref_run_drift_mm"][f] = mm_tail(d)
     allv = np.concatenate([frames[f"slipv_{f[0]}_{role}"][rst[f][1:] & rst[f][:-1]] for f in FEET])
-    alld = np.concatenate([run_drift(k["cen"][f], rst[f]) for f in FEET])
+    alld = np.concatenate([drifts[f] for f in FEET])
     sl["both_feet"] = {"contact_point_speed_ref_stance_mm_s": mm_tail(allv), "ref_run_drift_mm": mm_tail(alld)}
     if pin is not None:
         pv = np.concatenate([frames[f"slipv_{f[0]}_{role}"][pin[1:, i] & pin[:-1, i]] for i, f in enumerate(FEET)])

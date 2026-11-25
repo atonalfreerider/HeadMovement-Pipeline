@@ -351,7 +351,7 @@ def tri2(P1: np.ndarray, P2: np.ndarray, x1: np.ndarray, x2: np.ndarray) -> np.n
     P1, P2 = np.broadcast_to(P1, (n, 3, 4)), np.broadcast_to(P2, (n, 3, 4))
     A = np.stack([x1[:, :1] * P1[:, 2] - P1[:, 0], x1[:, 1:] * P1[:, 2] - P1[:, 1],
                   x2[:, :1] * P2[:, 2] - P2[:, 0], x2[:, 1:] * P2[:, 2] - P2[:, 1]], 1)
-    X = np.linalg.svd(A)[2][:, -1]
+    X = np.linalg.svd(A, full_matrices=False)[2][:, -1]
     with np.errstate(divide="ignore", invalid="ignore"):
         return X[:, :3] / X[:, 3:4]
 

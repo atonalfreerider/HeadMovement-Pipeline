@@ -1626,7 +1626,7 @@ def run(take: Take, roles=ROLES, cfg: FaceTexConfig | None = None, composite_onl
                        "mask": minfo, "texels_weighted": proj["texels_weighted"], "mirrored": proj.get("mirrored", 0),
                        "eyes": eyec})
             fits[r] = (fit, img, img2, mask, mp, head, proj)
-            json.dump(eyec, open(od / f"{r}_eyes.json", "w"))
+            (od / f"{r}_eyes.json").write_text(json.dumps(eyec), encoding="utf-8")
         prev = sorted(od.glob(f"prev_*/{r}_albedo_face.png"))           # an earlier face texture kept for comparison
         compare = {"bake": bake, **({f"previous face ({prev[-1].parent.name})": cv2.imread(str(prev[-1]))} if prev else {})}
         alb, rr["composite"], alpha_t, labels_t, repaired, steps = postprocess(

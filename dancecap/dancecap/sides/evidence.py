@@ -62,7 +62,7 @@ def _dlt_batch(P: np.ndarray, x: np.ndarray, w: np.ndarray) -> np.ndarray:
     A1 = x[..., 0, None] * P[:, :, 2, :] - P[:, :, 0, :]
     A2 = x[..., 1, None] * P[:, :, 2, :] - P[:, :, 1, :]
     A = np.concatenate([A1 * w[..., None], A2 * w[..., None]], 1)
-    _, _, Vt = np.linalg.svd(A)
+    _, _, Vt = np.linalg.svd(A, full_matrices=False)
     Xh = Vt[:, -1]
     ok = np.abs(Xh[:, 3]) > 1e-12
     X = np.full((len(P), 3), np.nan)

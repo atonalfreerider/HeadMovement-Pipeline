@@ -66,6 +66,7 @@ import numpy as np
 
 from . import mamma_dyn as md
 from . import refine_hands as rh
+from .common import runs_of
 from .face_common import LABEL, ROLES, crop_pad, label, project
 from .hand_kin import FINGER_JOINTS, HAND_EDGES, SIDES, WRIST, hand_vertex_ids
 
@@ -107,15 +108,6 @@ class GateConfig:
     contact_free_m: float = 0.01
     contact_margin_m: float = 0.02
     contact_erode: int = 3
-
-
-def runs_of(g: np.ndarray) -> list[tuple[int, int]]:
-    """[(a, b) inclusive] runs of True."""
-    g = np.asarray(g, bool)
-    if not g.any():
-        return []
-    d = np.diff(np.concatenate([[0], g.astype(int), [0]]))
-    return [(int(a), int(b) - 1) for a, b in zip(np.flatnonzero(d == 1), np.flatnonzero(d == -1))]
 
 
 def clean_runs(g: np.ndarray, fill_gap: int, min_run: int) -> np.ndarray:

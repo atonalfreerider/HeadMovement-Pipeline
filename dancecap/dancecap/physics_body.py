@@ -19,6 +19,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .common import axis_angle_to_matrix
 from .take import WORKSPACE
 
 DENSITY = 1010.0  # kg/m^3, whole-body average (lungs included); mass flagged +-10% when derived from it
@@ -129,13 +130,13 @@ def _closed_body_faces(faces: np.ndarray, n_verts: int) -> tuple[np.ndarray, np.
     comp = trimesh.graph.connected_component_labels(m.face_adjacency, node_count=len(faces))
     big = np.bincount(comp).argmax()
     body = faces[comp == big]
-    # boundary edges: directed edges whose reverse is absent
+    # boundary edges: directed edges whose reverse is absent (vectorized int64 edge hashing)
     e = np.concatenate([body[:, [0, 1]], body[:, [1, 2]], body[:, [2, 0]]])
-    key = {tuple(x) for x in e.tolist()}
-    bnd = [(a, b) for a, b in e.tolist() if (b, a) not in key]
-    nxt = {}
-    for a, b in bnd:
-        nxt[b] = a  # walk the boundary opposite to the face winding -> cap faces get the right orientation
+    stride = int(n_verts) + 1
+    key = e[:, 0].astype(np.int64) * stride + e[:, 1]
+    rev = e[:, 1].astype(np.int64) * stride + e[:, 0]
+    bnd_edges = e[~np.isin(rev, key)]
+    nxt = {int(b): int(a) for a, b in bnd_edges}  # walk opposite to face winding -> outward cap orientation
     loops, seen = [], set()
     for s in list(nxt):
         if s in seen:
@@ -176,25 +177,31 @@ def _check_watertight(verts: np.ndarray, faces: np.ndarray, path) -> None:
 
 def mesh_volume_com(verts: np.ndarray, faces: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Divergence theorem on a closed mesh. verts (..., V, 3) -> volume (...,), COM (..., 3)."""
-    a, b, c = verts[..., faces[:, 0], :], verts[..., faces[:, 1], :], verts[..., faces[:, 2], :]
-    v6 = np.einsum("...i,...i->...", a, np.cross(b, c))  # 6 x signed tetra volume (origin apex)
+    a = verts[..., faces[:, 0], :]
+    b = verts[..., faces[:, 1], :]
+    c = verts[..., faces[:, 2], :]
+    # 6 x signed tetrahedron volume = a . (b x c), computed without allocating a full (..., F, 3) cross array
+    v6 = (a[..., 0] * (b[..., 1] * c[..., 2] - b[..., 2] * c[..., 1])
+          + a[..., 1] * (b[..., 2] * c[..., 0] - b[..., 0] * c[..., 2])
+          + a[..., 2] * (b[..., 0] * c[..., 1] - b[..., 1] * c[..., 0]))
     vol = v6.sum(-1) / 6.0
-    com = (v6[..., None] * (a + b + c)).sum(-2) / (24.0 * vol[..., None])
+    com = np.einsum("...f,...fi->...i", v6, a + b + c) / (24.0 * vol[..., None])
     return vol, com
 
 
 def load_body(npz, gender: str | None = None, model_path: Path | None = None) -> BodyModel:
     """Shaped rest body for a contract smplx npz (betas, gender, model field)."""
     path = Path(model_path) if model_path else model_file(npz, gender)
-    m = np.load(path, allow_pickle=True)
-    betas = np.asarray(npz["betas"], float).reshape(-1)
-    sd = np.asarray(m["shapedirs"], float)[:, :, :len(betas)]
-    v = np.asarray(m["v_template"], float) + sd @ betas
-    W = np.asarray(m["weights"], float)
-    J = np.asarray(m["J_regressor"], float) @ v
-    parents = np.asarray(m["kintree_table"])[0].astype(np.int64)
+    with np.load(path, allow_pickle=True) as m:
+        betas = np.asarray(npz["betas"], float).reshape(-1)
+        sd = np.asarray(m["shapedirs"], float)[:, :, :len(betas)]
+        v = np.asarray(m["v_template"], float) + sd @ betas
+        W = np.asarray(m["weights"], float)
+        J = np.asarray(m["J_regressor"], float) @ v
+        parents = np.asarray(m["kintree_table"])[0].astype(np.int64)
+        faces_raw = np.asarray(m["f"], np.int64)
     parents[0] = -1
-    body, loops = _closed_body_faces(np.asarray(m["f"], np.int64), len(v))
+    body, loops = _closed_body_faces(faces_raw, len(v))
     vc, fc = _cap(v, body, loops)
     _check_watertight(vc, fc, path)
     vol, _ = mesh_volume_com(vc, fc)
@@ -254,17 +261,6 @@ def segment_masses(body: BodyModel, mass: float | None = None, voxel: float = 0.
 
 # ----------------------------------------------------------------------------------------------- kinematics
 
-def axis_angle_to_matrix(rv: np.ndarray) -> np.ndarray:
-    """Rodrigues, (..., 3) -> (..., 3, 3)."""
-    th = np.linalg.norm(rv, axis=-1, keepdims=True)
-    k = rv / np.maximum(th, 1e-12)
-    K = np.zeros(rv.shape[:-1] + (3, 3))
-    K[..., 0, 1], K[..., 0, 2], K[..., 1, 0] = -k[..., 2], k[..., 1], k[..., 2]
-    K[..., 1, 2], K[..., 2, 0], K[..., 2, 1] = -k[..., 0], -k[..., 1], k[..., 0]
-    s, c = np.sin(th)[..., None], np.cos(th)[..., None]
-    return np.eye(3) + s * K + (1 - c) * (K @ K)
-
-
 def full_pose(npz) -> np.ndarray:
     """(T, 55, 3) axis-angle in SMPL-X joint order: global, body(21), jaw, leye, reye, lhand(15), rhand(15).
     Hand poses are absolute (contract: flat_hand_mean=True)."""
@@ -283,40 +279,44 @@ def forward_kinematics(body: BodyModel, pose: np.ndarray, transl: np.ndarray) ->
     R = np.empty((T, N_JOINTS, 3, 3))
     pj = np.empty((T, N_JOINTS, 3))  # posed joint positions
     J = body.j_rest
+    parents = body.parents
     for j in range(N_JOINTS):
-        par = body.parents[j]
+        par = int(parents[j])
         if par < 0:
             R[:, j] = Rl[:, j]
             pj[:, j] = J[j] + transl
         else:
             R[:, j] = R[:, par] @ Rl[:, j]
-            pj[:, j] = pj[:, par] + np.einsum("tab,b->ta", R[:, par], J[j] - J[par])
-    p = pj - np.einsum("tjab,jb->tja", R, J)
+            pj[:, j] = pj[:, par] + R[:, par] @ (J[j] - J[par])
+    p = pj - (R @ J[..., None])[..., 0]
     return R, p
 
 
-def lbs_points(body: BodyModel, R: np.ndarray, p: np.ndarray, idx: np.ndarray) -> np.ndarray:
-    """Linear-blend-skinned positions (T, n, 3) of rest vertices idx (no pose blendshapes)."""
-    W = body.weights[idx]                                          # (n, 55)
-    x = body.v_rest[idx]
-    Rb = np.matmul(W, R.reshape(len(R), N_JOINTS, 9)).reshape(len(R), len(idx), 3, 3)   # blended transforms
-    pb_ = np.matmul(W, p)                                          # (T, n, 3)
-    return np.einsum("tnab,nb->tna", Rb, x) + pb_
+def lbs_points(body: BodyModel, R: np.ndarray, p: np.ndarray, idx: np.ndarray | None = None) -> np.ndarray:
+    """Linear-blend-skinned positions (T, n, 3) of rest vertices idx (None = all vertices; no pose blendshapes)."""
+    if idx is None:
+        W, x = body.weights, body.v_rest
+    else:
+        W, x = body.weights[idx], body.v_rest[idx]
+    T = len(R)
+    n = len(x)
+    Rb = np.matmul(W, R.reshape(T, N_JOINTS, 9)).reshape(T, n, 3, 3)   # blended transforms
+    pb_ = np.matmul(W, p)                                              # (T, n, 3)
+    return (Rb @ x[:, :, None])[..., 0] + pb_
 
 
 def element_world(body: BodyModel, R: np.ndarray, p: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Mass-element COMs (T,55,3) and world inertia about each element COM (T,55,3,3)."""
-    c = np.einsum("tjab,jb->tja", R, body.elem_com) + p
-    I = np.einsum("tjab,jbc,tjdc->tjad", R, body.elem_inertia, R)
+    c = (R @ body.elem_com[..., None])[..., 0] + p
+    I = (R @ body.elem_inertia) @ np.swapaxes(R, -1, -2)
     return c, I
 
 
 def posed_mesh_com(body: BodyModel, R: np.ndarray, p: np.ndarray, chunk: int = 64) -> np.ndarray:
     """Cross-check: COM of the LBS-posed closed mesh (uniform density, divergence theorem), (T, 3)."""
     out = []
-    V = np.arange(len(body.v_rest))
     for s in range(0, len(R), chunk):
-        v = lbs_points(body, R[s:s + chunk], p[s:s + chunk], V)
+        v = lbs_points(body, R[s:s + chunk], p[s:s + chunk], None)
         out.append(mesh_volume_com(v, body.faces)[1])
     return np.concatenate(out)
 

@@ -505,7 +505,7 @@ def _dlt(Ps: np.ndarray, x: np.ndarray, w: np.ndarray) -> np.ndarray:
             P = Ps[v]
             A.append(w[v, n] * (x[v, n, 0] * P[2] - P[0]))
             A.append(w[v, n] * (x[v, n, 1] * P[2] - P[1]))
-        _, _, Vt = np.linalg.svd(np.asarray(A))
+        _, _, Vt = np.linalg.svd(np.asarray(A), full_matrices=False)
         X = Vt[-1]
         if abs(X[3]) > 1e-12:
             out[n] = X[:3] / X[3]

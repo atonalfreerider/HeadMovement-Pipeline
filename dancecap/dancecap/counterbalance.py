@@ -103,6 +103,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .common import contiguous_segments, runs_of as _bool_runs
 from .take import PACKAGE_ROOT, WORKSPACE
 
 ROLES = ("lead", "follow")
@@ -284,19 +285,7 @@ def body_com(npz: dict, mass: float | None, cfg: CBConfig) -> tuple[np.ndarray, 
 
 def _runs(score: np.ndarray, on: float, off: float) -> list[list[int]]:
     """Runs [i0, i1] (inclusive) where score >= off that reach `on` somewhere."""
-    above = score >= off
-    runs, i, T = [], 0, len(score)
-    while i < T:
-        if above[i]:
-            j = i
-            while j + 1 < T and above[j + 1]:
-                j += 1
-            if score[i:j + 1].max() >= on:
-                runs.append([i, j])
-            i = j + 1
-        else:
-            i += 1
-    return runs
+    return [[i, j] for i, j in _bool_runs(score >= off) if score[i:j + 1].max() >= on]
 
 
 def _merge_runs(runs: list, gap: int, ok=None) -> list[list[int]]:
@@ -314,17 +303,6 @@ def hysteresis(score: np.ndarray, on: float, off: float, min_len: int, merge_gap
     """Runs (i0, i1 inclusive) where score >= off that reach on somewhere; gaps <= merge_gap merged; short runs dropped."""
     merged = _merge_runs(_runs(score, on, off), merge_gap)
     return [(a, b) for a, b in merged if b - a + 1 >= min_len]
-
-
-def contiguous_segments(t: np.ndarray, gap_frames: float = 1.5) -> list[tuple[int, int]]:
-    """[(i0, i1 inclusive)] of the time grid split where a step exceeds gap_frames x the median step."""
-    if len(t) < 2:
-        return [(0, len(t) - 1)]
-    d = np.diff(t)
-    cut = np.flatnonzero(d > gap_frames * float(np.median(d)))
-    starts = np.concatenate([[0], cut + 1])
-    ends = np.concatenate([cut, [len(t) - 1]])
-    return [(int(a), int(b)) for a, b in zip(starts, ends)]
 
 
 def level_edges(t: np.ndarray, y: np.ndarray, level: float, i0: int, i1: int) -> tuple[float, float]:

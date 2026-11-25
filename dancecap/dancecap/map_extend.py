@@ -75,7 +75,7 @@ def triangulate(pa: dict, pb: dict, xa: np.ndarray, xb: np.ndarray, w: int, h: i
     Pb = np.hstack([pb["R"], np.asarray(pb["t"]).reshape(3, 1)])
     A = np.stack([ua[:, :1] * Pa[2] - Pa[0], ua[:, 1:] * Pa[2] - Pa[1],
                   ub[:, :1] * Pb[2] - Pb[0], ub[:, 1:] * Pb[2] - Pb[1]], 1)  # (N, 4, 4)
-    _, _, vt = np.linalg.svd(A)
+    _, _, vt = np.linalg.svd(A, full_matrices=False)
     Xh = vt[:, -1]
     X = Xh[:, :3] / np.where(np.abs(Xh[:, 3:]) < 1e-12, 1e-12, Xh[:, 3:])
     ra, za = project(pa["R"], pa["t"], pa["f"], pa["k1"], w, h, X)

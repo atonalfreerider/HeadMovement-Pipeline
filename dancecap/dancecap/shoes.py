@@ -61,6 +61,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from .common import captures_for as _captures_for
 from .export_unity import MIRROR, Skin, fk_unity, read_motion, read_skin
 from .take import WORKSPACE, Take
 
@@ -621,18 +622,8 @@ def read_override(take) -> dict:
     return json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
 
 
-def captures_for(take: str, streaming: Path = UNITY_STREAMING) -> list[Path]:
-    out = []
-    for d in sorted(Path(streaming).iterdir()) if Path(streaming).exists() else []:
-        cj = d / "capture.json"
-        if d.is_dir() and cj.exists():
-            try:
-                man = json.loads(cj.read_text(encoding="utf-8"))
-            except json.JSONDecodeError:
-                continue
-            if (man.get("provenance") or {}).get("take") == take:
-                out.append(d)
-    return out
+def captures_for(take: str, streaming: Path | None = None) -> list[Path]:
+    return _captures_for(take, UNITY_STREAMING if streaming is None else streaming)
 
 
 def _read_rgb(p: Path) -> np.ndarray | None:

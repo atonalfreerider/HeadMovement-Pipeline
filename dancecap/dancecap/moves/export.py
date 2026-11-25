@@ -30,6 +30,7 @@ import argparse
 import json
 from pathlib import Path
 
+from ..common import captures_for as _captures_for
 from . import PLACEHOLDER_BANNER, UNITY_STREAMING, work_dir
 from .fingerprint import fingerprint_file, source_files, stale_sources
 from .graph import GRAPH_PATH, load_graph
@@ -60,19 +61,9 @@ def consistency_problems(take: str, graph, lab_doc: dict | None = None) -> list[
     return out
 
 
-def captures_for(take: str, streaming: Path = UNITY_STREAMING) -> list[Path]:
+def captures_for(take: str, streaming: Path | None = None) -> list[Path]:
     """Capture folders whose capture.json says provenance.take == take."""
-    out = []
-    for d in sorted(Path(streaming).iterdir()) if Path(streaming).exists() else []:
-        cj = d / "capture.json"
-        if d.is_dir() and cj.exists():
-            try:
-                man = json.loads(cj.read_text(encoding="utf-8"))
-            except json.JSONDecodeError:
-                continue
-            if (man.get("provenance") or {}).get("take") == take:
-                out.append(d)
-    return out
+    return _captures_for(take, UNITY_STREAMING if streaming is None else streaming)
 
 
 def _stamp(doc: dict, clock: CaptureClock) -> dict:

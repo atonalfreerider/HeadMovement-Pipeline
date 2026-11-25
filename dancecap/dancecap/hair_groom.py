@@ -102,6 +102,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from .common import captures_for as _captures_for
 from .take import WORKSPACE, Take
 
 ROLE, PID = "follow", 2
@@ -1107,18 +1108,8 @@ def review(groom: dict, extra: dict, path: Path, take: Take) -> None:
 
 # ------------------------------------------------------------------------------------------------ export
 
-def captures_for(take: str, streaming: Path = UNITY_STREAMING) -> list[Path]:
-    out = []
-    for d in sorted(Path(streaming).iterdir()) if Path(streaming).exists() else []:
-        cj = d / "capture.json"
-        if d.is_dir() and cj.exists():
-            try:
-                man = json.loads(cj.read_text(encoding="utf-8"))
-            except json.JSONDecodeError:
-                continue
-            if (man.get("provenance") or {}).get("take") == take:
-                out.append(d)
-    return out
+def captures_for(take: str, streaming: Path | None = None) -> list[Path]:
+    return _captures_for(take, UNITY_STREAMING if streaming is None else streaming)
 
 
 def sibling_groom_take(take: Take) -> Take | None:

@@ -374,8 +374,9 @@ def fit_floor(P: np.ndarray, up: np.ndarray, near: np.ndarray, radius: float = 1
     k, n, d = best
     inl = np.abs(Q @ n + d) < thr
     # least-squares refit on the inliers
-    c = Q[inl].mean(0)
-    _, _, vt = np.linalg.svd(Q[inl] - c)
+    Qi = Q[inl]
+    c = Qi.mean(0)
+    _, _, vt = np.linalg.svd(Qi - c, full_matrices=False)
     n = vt[2] * np.sign(vt[2] @ up)
     return n, float(-n @ c), int(inl.sum())
 

@@ -17,36 +17,13 @@ import sys
 from email.utils import formatdate
 from pathlib import Path
 
+from ...common import parse_range
 from .. import paths
 
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 CHUNK = 1 << 20
 mimetypes.add_type("video/mp4", ".mp4")
 mimetypes.add_type("audio/mp4", ".m4a")
-
-
-def parse_range(header: str | None, size: int):
-    """None (send everything), 'unsatisfiable', or (start, end) inclusive (RFC 9110; multi-range ignored)."""
-    if not header:
-        return None
-    m = re.fullmatch(r"\s*bytes\s*=\s*(\d*)\s*-\s*(\d*)\s*", header)
-    if not m:
-        return None
-    a, b = m.groups()
-    if a == "" and b == "":
-        return None
-    if a == "":
-        n = int(b)
-        if n == 0 or size == 0:
-            return "unsatisfiable"
-        return max(0, size - n), size - 1
-    start = int(a)
-    if start >= size:
-        return "unsatisfiable"
-    end = int(b) if b else size - 1
-    if end < start:
-        return None
-    return start, min(end, size - 1)
 
 
 def file_response(path: Path, range_header: str | None, head: bool = False, mimetype: str | None = None):

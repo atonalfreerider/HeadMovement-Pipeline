@@ -39,6 +39,7 @@ from pathlib import Path
 import numpy as np
 
 from . import export_unity as eu
+from .common import captures_for as _captures_for
 from .export_unity import (FRAME_FLOATS, N_JOINTS, ROLES, UNITY_STREAMING, _read_blocks, _write_blob, read_blob,
                            read_motion, rotvec_to_quat, to_unity_points, to_unity_quats)
 from .take import PACKAGE_ROOT
@@ -221,18 +222,8 @@ def add_faces(work: Path, out: Path, manifest: dict, albedo: str = "face", warni
     return rep
 
 
-def captures_for(take: str, streaming: Path = UNITY_STREAMING) -> list[Path]:
-    out = []
-    for d in sorted(Path(streaming).iterdir()) if Path(streaming).exists() else []:
-        cj = d / "capture.json"
-        if d.is_dir() and cj.exists():
-            try:
-                man = json.loads(cj.read_text(encoding="utf-8"))
-            except json.JSONDecodeError:
-                continue
-            if (man.get("provenance") or {}).get("take") == take:
-                out.append(d)
-    return out
+def captures_for(take: str, streaming: Path | None = None) -> list[Path]:
+    return _captures_for(take, UNITY_STREAMING if streaming is None else streaming)
 
 
 def export(take: str, capture: str | None = None, albedo: str = "face", streaming: Path = UNITY_STREAMING,

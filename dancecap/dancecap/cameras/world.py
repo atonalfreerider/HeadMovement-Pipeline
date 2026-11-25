@@ -91,12 +91,15 @@ def undistort_pts(xy: np.ndarray, K: np.ndarray, k1: float, iters: int = 5) -> n
 
 def triangulate(nxy: np.ndarray, R: np.ndarray, t: np.ndarray) -> np.ndarray:
     """Linear (DLT) triangulation from normalised coordinates nxy (V,2) and poses R (V,3,3), t (V,3)."""
-    A = []
-    for (x, y), Ri, ti in zip(nxy, R, t):
-        P = np.hstack([Ri, ti[:, None]])
-        A.append(x * P[2] - P[0])
-        A.append(y * P[2] - P[1])
-    _, _, vt = np.linalg.svd(np.asarray(A))
+    nxy = np.asarray(nxy, float)
+    V = len(nxy)
+    P = np.empty((V, 3, 4), dtype=float)
+    P[:, :, :3] = R
+    P[:, :, 3] = t
+    A = np.empty((2 * V, 4), dtype=float)
+    A[0::2] = nxy[:, 0:1] * P[:, 2, :] - P[:, 0, :]
+    A[1::2] = nxy[:, 1:2] * P[:, 2, :] - P[:, 1, :]
+    _, _, vt = np.linalg.svd(A, full_matrices=False)
     X = vt[-1]
     return X[:3] / X[3]
 
@@ -129,29 +132,38 @@ def fit_plane(P: np.ndarray, thr: float, prior_n: np.ndarray | None = None, max_
               iters: int = 2000, seed: int = 0) -> tuple[np.ndarray, float, np.ndarray]:
     """RANSAC plane n.x = d (n unit, oriented like prior_n) + least-squares refit. Returns (n, d, inliers)."""
     rng = np.random.default_rng(seed)
-    best = None
-    cos_max = np.cos(np.radians(max_angle_deg))
+    n_pts = len(P)
+    best_n: np.ndarray | None = None
+    best_d = 0.0
+    best_inl: np.ndarray | None = None
+    best_cnt = -1
+    cos_max = float(np.cos(np.radians(max_angle_deg)))
     for _ in range(iters):
-        s = P[rng.choice(len(P), 3, replace=False)]
+        s = P[rng.choice(n_pts, 3, replace=False)]
         n = np.cross(s[1] - s[0], s[2] - s[0])
-        if np.linalg.norm(n) < 1e-12:
+        norm = float(np.linalg.norm(n))
+        if norm < 1e-12:
             continue
-        n /= np.linalg.norm(n)
+        n /= norm
         if prior_n is not None:
-            if np.dot(n, prior_n) < 0:
+            dot_p = float(np.dot(n, prior_n))
+            if dot_p < 0:
                 n = -n
-            if np.dot(n, prior_n) < cos_max:
+                dot_p = -dot_p
+            if dot_p < cos_max:
                 continue
-        d = np.dot(n, s[0])
+        d = float(np.dot(n, s[0]))
         inl = np.abs(P @ n - d) < thr
-        if best is None or inl.sum() > best[2].sum():
-            best = (n, d, inl)
-    if best is None:
+        cnt = int(inl.sum())
+        if cnt > best_cnt:
+            best_n, best_d, best_inl, best_cnt = n, d, inl, cnt
+    if best_n is None or best_inl is None:
         raise ValueError("no plane")
-    n, d, inl = best
-    for _ in range(3):  # LS refit on inliers
-        c = P[inl].mean(0)
-        _, _, vt = np.linalg.svd(P[inl] - c)
+    n, d, inl = best_n, best_d, best_inl
+    for _ in range(3):  # LS refit on inliers (full_matrices=False avoids O(N^2) U allocation)
+        Pi = P[inl]
+        c = Pi.mean(0)
+        _, _, vt = np.linalg.svd(Pi - c, full_matrices=False)
         n = vt[-1] * (1 if prior_n is None or np.dot(vt[-1], prior_n) >= 0 else -1)
         d = float(np.dot(n, c))
         inl = np.abs(P @ n - d) < thr

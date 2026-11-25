@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from ..common import axis_angle_to_matrix as rotmat
+
 POSE_KEYS = ("global_orient", "body_pose", "jaw_pose", "leye_pose", "reye_pose", "left_hand_pose", "right_hand_pose")
 POSE_SLICES = {"global_orient": (0, 1), "body_pose": (1, 22), "jaw_pose": (22, 23), "leye_pose": (23, 24), "reye_pose": (24, 25),
                "left_hand_pose": (25, 40), "right_hand_pose": (40, 55)}
@@ -62,17 +64,6 @@ def write_pose55(fit: dict, P: np.ndarray, ks) -> None:
         a, b = POSE_SLICES[k]
         arr = fit[k]
         arr[ks] = P[:, a:b].reshape((len(ks),) + arr.shape[1:]).astype(arr.dtype)
-
-
-def rotmat(rv: np.ndarray) -> np.ndarray:
-    """axis-angle (..., 3) -> (..., 3, 3)"""
-    th = np.linalg.norm(rv, axis=-1, keepdims=True)
-    k = rv / np.maximum(th, 1e-12)
-    K = np.zeros(rv.shape[:-1] + (3, 3))
-    K[..., 0, 1], K[..., 0, 2], K[..., 1, 0] = -k[..., 2], k[..., 1], k[..., 2]
-    K[..., 1, 2], K[..., 2, 0], K[..., 2, 1] = -k[..., 0], -k[..., 1], k[..., 0]
-    s, c = np.sin(th)[..., None], np.cos(th)[..., None]
-    return np.eye(3) + s * K + (1 - c) * (K @ K)
 
 
 def rotvec(R: np.ndarray) -> np.ndarray:

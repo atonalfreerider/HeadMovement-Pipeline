@@ -3164,7 +3164,7 @@ def _dlt(Ps: np.ndarray, x: np.ndarray) -> np.ndarray:
     for P, (u, v) in zip(Ps, x):
         A.append(u * P[2] - P[0])
         A.append(v * P[2] - P[1])
-    _, _, Vt = np.linalg.svd(np.asarray(A))
+    _, _, Vt = np.linalg.svd(np.asarray(A), full_matrices=False)
     X = Vt[-1]
     return X[:3] / X[3] if abs(X[3]) > 1e-12 else np.full(3, np.nan)
 

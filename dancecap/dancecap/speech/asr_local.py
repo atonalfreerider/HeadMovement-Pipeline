@@ -20,7 +20,8 @@ def main(argv: list[str] | None = None) -> int:
         i = a.index("--model")
         model_name = a[i + 1]
         del a[i:i + 2]
-    items = json.load(open(a[0], encoding="utf-8"))
+    with open(a[0], encoding="utf-8") as fh:
+        items = json.load(fh)
     from faster_whisper import WhisperModel
     from faster_whisper.audio import decode_audio
     m = WhisperModel(model_name, device="cuda", compute_type="float16")
@@ -35,7 +36,8 @@ def main(argv: list[str] | None = None) -> int:
         words = [[w.word.strip(), round(off + w.start, 3), round(off + w.end, 3)] for s in segs for w in (s.words or [])]
         lp = [s.avg_logprob for s in segs]
         out[it["key"]] = {"text": " ".join(s.text.strip() for s in segs).strip(), "avg_logprob": round(sum(lp) / len(lp), 4) if lp else None, "words": words}
-    json.dump(out, open(a[1], "w", encoding="utf-8"), ensure_ascii=False)
+    with open(a[1], "w", encoding="utf-8") as fh:
+        json.dump(out, fh, ensure_ascii=False)
     return 0
 
 

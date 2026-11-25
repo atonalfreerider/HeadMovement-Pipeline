@@ -68,6 +68,7 @@ from pathlib import Path
 
 import numpy as np
 
+from ..common import runs_of
 from ..take import PACKAGE_ROOT
 
 TAKE, CAM = "john_lula", "01"
@@ -191,16 +192,6 @@ def nanmedian_filter(x: np.ndarray, half: int = 1) -> np.ndarray:
         if len(w):
             out[i] = np.median(w)
     return out
-
-
-def runs_of(m: np.ndarray, min_len: int = 1) -> list[tuple[int, int]]:
-    """Inclusive (a, b) index ranges of the True runs of m that are at least min_len long."""
-    m = np.asarray(m, bool)
-    if not m.any():
-        return []
-    d = np.diff(np.r_[0, m.astype(np.int8), 0])
-    a, b = np.flatnonzero(d == 1), np.flatnonzero(d == -1) - 1
-    return [(int(x), int(y)) for x, y in zip(a, b) if y - x + 1 >= min_len]
 
 
 def close_gaps(m: np.ndarray, gap: int = 1) -> np.ndarray:

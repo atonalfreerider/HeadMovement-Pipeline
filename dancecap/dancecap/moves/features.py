@@ -61,6 +61,7 @@ from pathlib import Path
 
 import numpy as np
 
+from ..common import contiguous_segments as contiguous_runs
 from . import moves_dir, work_dir
 
 VERSION = 1
@@ -258,17 +259,6 @@ def joints_com(joints: np.ndarray) -> np.ndarray:
     w = np.array([s[0] for s in JOINT_SEGMENTS])
     c = np.stack([joints[:, list(s[1])].mean(1) for s in JOINT_SEGMENTS], 1)
     return (w[None, :, None] * c).sum(1) / w.sum()
-
-
-def contiguous_runs(t: np.ndarray, gap_frames: float = 1.5) -> list[tuple[int, int]]:
-    """[(i0, i1 inclusive)] of the time grid split where a step exceeds gap_frames x the median step."""
-    if len(t) < 2:
-        return [(0, len(t) - 1)]
-    d = np.diff(t)
-    cut = np.flatnonzero(d > gap_frames * float(np.median(d)))
-    starts = np.concatenate([[0], cut + 1])
-    ends = np.concatenate([cut, [len(t) - 1]])
-    return [(int(a), int(b)) for a, b in zip(starts, ends)]
 
 
 def _smoother(t: np.ndarray, cutoff_hz: float):

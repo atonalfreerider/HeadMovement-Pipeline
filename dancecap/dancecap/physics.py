@@ -40,6 +40,7 @@ from pathlib import Path
 import numpy as np
 
 from . import physics_body as pb
+from .common import runs_of
 from .physics_spline import Smoother
 from .take import PACKAGE_ROOT
 
@@ -99,34 +100,54 @@ def estimate_noise(x: np.ndarray) -> float:
 
 def block_bootstrap(op: np.ndarray, resid: np.ndarray, n: int, block: int, rng) -> np.ndarray:
     """SD over moving-block resamples of the residuals (N, C) pushed through the linear operator op (M, N)."""
-    N = len(resid)
+    N, C = resid.shape
+    M = op.shape[0]
     nb = int(math.ceil(N / block))
-    out = np.empty((n, op.shape[0], resid.shape[1]))
-    for b in range(n):
-        starts = rng.integers(0, N - block + 1, nb)
-        idx = (starts[:, None] + np.arange(block)).ravel()[:N]
-        r = resid[idx]
-        out[b] = op @ (r - r.mean(0))
+    offsets = np.arange(block)
+    # Batch draws into BLAS DGEMM chunks (~2048 columns per call) while keeping exact per-draw RNG order.
+    batch = max(1, min(n, 2048 // max(C, 1)))
+    out = np.empty((n, M, C))
+    for s in range(0, n, batch):
+        e = min(n, s + batch)
+        B = e - s
+        starts = np.empty((B, nb), dtype=np.intp)
+        for k in range(B):
+            starts[k] = rng.integers(0, N - block + 1, nb)
+        idx = (starts[:, :, None] + offsets).reshape(B, -1)[:, :N]
+        r = resid[idx]                           # (B, N, C)
+        r -= r.mean(axis=1, keepdims=True)
+        # (M, N) @ (N, B*C) -> (M, B, C) -> (B, M, C)
+        Y = op @ np.swapaxes(r, 0, 1).reshape(N, B * C)
+        out[s:e] = np.swapaxes(Y.reshape(M, B, C), 0, 1)
     return out.std(0)
 
 
 def signed_distance_polygon(pt: np.ndarray, poly: np.ndarray) -> float:
     """Signed distance (m) of a 2D point to a convex polygon (CCW or CW), positive inside; NaN if no polygon."""
     poly = poly[np.isfinite(poly[:, 0])]
-    if len(poly) == 0:
+    n = len(poly)
+    if n == 0:
         return float("nan")
-    if len(poly) == 1:
-        return -float(np.linalg.norm(pt - poly[0]))
-    a, b = poly, np.roll(poly, -1, 0)
-    ab = b - a
-    L2 = np.maximum((ab ** 2).sum(1), 1e-12)
-    s = np.clip(((pt - a) * ab).sum(1) / L2, 0, 1)
-    d = np.linalg.norm(a + s[:, None] * ab - pt, axis=1).min()
-    if len(poly) < 3:
-        return -float(d)
-    cross = ab[:, 0] * (pt[1] - a[:, 1]) - ab[:, 1] * (pt[0] - a[:, 0])
-    inside = np.all(cross >= 0) or np.all(cross <= 0)
-    return float(d if inside else -d)
+    if n == 1:
+        dx, dy = float(pt[0] - poly[0, 0]), float(pt[1] - poly[0, 1])
+        return -math.hypot(dx, dy)
+    ax, ay = poly[:, 0], poly[:, 1]
+    bx = np.empty_like(ax)
+    by = np.empty_like(ay)
+    bx[:-1], bx[-1] = ax[1:], ax[0]
+    by[:-1], by[-1] = ay[1:], ay[0]
+    abx, aby = bx - ax, by - ay
+    px, py = float(pt[0]) - ax, float(pt[1]) - ay
+    L2 = np.maximum(abx * abx + aby * aby, 1e-12)
+    s = np.clip((px * abx + py * aby) / L2, 0.0, 1.0)
+    dx = s * abx - px
+    dy = s * aby - py
+    d = math.sqrt(float((dx * dx + dy * dy).min()))
+    if n < 3:
+        return -d
+    cross = abx * py - aby * px
+    inside = bool(np.all(cross >= 0) or np.all(cross <= 0))
+    return d if inside else -d
 
 
 def hull2d(pts: np.ndarray, max_pts: int = 16) -> np.ndarray:
@@ -220,17 +241,10 @@ def sanitize(npz: dict, cfg: PhysicsConfig) -> tuple[dict, np.ndarray, np.ndarra
         if "joints" in d:  # stale for the bad frames (only used for the FK check)
             d["joints"] = np.where(bad[:, None, None], np.nan, np.asarray(d["joints"], float))
         # runs of bad frames
-        i = 0
-        while i < T:
-            if bad[i]:
-                j = i
-                while j + 1 < T and bad[j + 1]:
-                    j += 1
-                if t[j] - t[i] + float(np.median(np.diff(t))) > cfg.max_gap_s:
-                    gap[i:j + 1] = True
-                i = j + 1
-            else:
-                i += 1
+        med_dt = float(np.median(np.diff(t)))
+        for i, j in runs_of(bad):
+            if t[j] - t[i] + med_dt > cfg.max_gap_s:
+                gap[i:j + 1] = True
     info["n_gap_frames"] = int(gap.sum())
     q = np.asarray(d["quality"], float) if "quality" in d else np.ones(T)
     d["quality"] = np.where(np.isfinite(q) & ~bad, q, 0.0)
@@ -248,9 +262,9 @@ def analyze_dancer(npz: dict, cfg: PhysicsConfig, mass: float | None = None, sta
     body = _body(npz, mass, cfg.voxel_m)
     M = body.mass
     R, p = pb.forward_kinematics(body, pb.full_pose(npz), np.asarray(npz["transl"], float))
+    J = (R @ body.j_rest[..., None])[..., 0] + p
     fk_err = None
     if "joints" in npz:
-        J = np.einsum("tjab,jb->tja", R, body.j_rest) + p
         dj = np.abs(J - np.asarray(npz["joints"], float)[:, :55])
         fk_err = float(np.nanmax(dj)) if np.isfinite(dj).any() else None
     c, I = pb.element_world(body, R, p)                     # (T,55,3), (T,55,3,3)
@@ -388,7 +402,7 @@ def analyze_dancer(npz: dict, cfg: PhysicsConfig, mass: float | None = None, sta
             "f_sd_boot": M * sd_boot, "f_cutoff_sens": M * sens, "L": L, "dL": dL, "dL_band": dL_band,
             "L_vertical": L[:, 1], "spin_rate": spin_rate, "contact": contact, "support": support,
             "foot_corners": corners, "xcom": xcom, "margin_xcom": margin_x, "margin_com": margin_c,
-            "flags": flags, "quality": qual, "com_mesh": com_mesh, "joints": np.einsum("tjab,jb->tja", R, body.j_rest) + p,
+            "flags": flags, "quality": qual, "com_mesh": com_mesh, "joints": J,
             "elem_com": c, "bad": bad, "gap": gap}
 
 
@@ -472,16 +486,25 @@ def _points(joints: np.ndarray, spec: dict) -> dict:
 def partner_connections(lead_j: np.ndarray, follow_j: np.ndarray) -> list[dict]:
     """Per-frame active connections: lead hands / chest vs the nearest follow point within the contact distance."""
     lp, fp = _points(lead_j, LEAD_POINTS), _points(follow_j, FOLLOW_POINTS)
+    all_names = list(fp)
+    all_fp = np.stack([fp[n] for n in all_names], axis=1)  # (T, K, 3)
+    T = len(lead_j)
+    t_idx = np.arange(T)
     conns = []
     for ln, lpos in lp.items():
-        names = ["follow_spine3"] if ln == "lead_chest" else list(fp)
-        dists = np.stack([np.linalg.norm(lpos - fp[n], axis=1) for n in names], 1)
-        k = dists.argmin(1)
-        dmin = dists[np.arange(len(k)), k]
-        lim = CONTACT_DIST["lead_chest"] if ln == "lead_chest" else CONTACT_DIST["hand"]
-        fpos = np.stack([fp[names[kk]][i] for i, kk in enumerate(k)])
-        conns.append({"name": ln, "active": dmin < lim, "dist": dmin, "point": 0.5 * (lpos + fpos),
-                      "follow_point": [names[kk] for kk in k]})
+        if ln == "lead_chest":
+            fpos = fp["follow_spine3"]
+            dmin = np.linalg.norm(lpos - fpos, axis=1)
+            lim = CONTACT_DIST["lead_chest"]
+            conns.append({"name": ln, "active": dmin < lim, "dist": dmin, "point": 0.5 * (lpos + fpos),
+                          "follow_point": ["follow_spine3"] * T})
+        else:
+            dists = np.linalg.norm(lpos[:, None, :] - all_fp, axis=2)  # (T, K)
+            k = dists.argmin(1)
+            dmin = dists[t_idx, k]
+            fpos = all_fp[t_idx, k]
+            conns.append({"name": ln, "active": dmin < CONTACT_DIST["hand"], "dist": dmin,
+                          "point": 0.5 * (lpos + fpos), "follow_point": [all_names[kk] for kk in k.tolist()]})
     return conns
 
 
@@ -531,20 +554,22 @@ def partner_interval(res: dict, cfg: PhysicsConfig) -> dict:
         A_eq_rows, b_rows, tol_rows = [], [], []
         A_ub_extra, b_ub_extra = [], []
         off = 0
+        I3 = np.eye(3)
         for di, (d, sgn, P) in enumerate(dancers):
             Gd = d["com"][i]
             Af = np.zeros((3, nvar))
             Am = np.zeros((3, nvar))
-            for pi_, pt in enumerate(P):
-                for e, de in enumerate(edges):
-                    col = off + pi_ * 4 + e
-                    Af[:, col] = de
-                    Am[:, col] = np.cross(pt - Gd, de)
+            if len(P):
+                n_cols = nb[di]
+                Af[:, off:off + n_cols] = np.tile(edges.T, len(P))
+                r_vec = P - Gd                                    # (np, 3)
+                # (np, 4, 3) cross products -> (3, np*4)
+                Am[:, off:off + n_cols] = np.cross(r_vec[:, None, :], edges[None, :, :]).reshape(n_cols, 3).T
             tau_col = off + nb[di]
             Am[1, tau_col] = 1.0
             for k, c in enumerate(act):
                 cols = slice(nb[0] + 1 + nb[1] + 1 + 3 * k, nb[0] + 1 + nb[1] + 1 + 3 * k + 3)
-                Af[:, cols] = sgn * np.eye(3)
+                Af[:, cols] = sgn * I3
                 Am[:, cols] = sgn * _skew(c["point"][i] - Gd)
             A_eq_rows += [Af, Am]
             b_rows += [d["f_net"][i], d["dL"][i]]
