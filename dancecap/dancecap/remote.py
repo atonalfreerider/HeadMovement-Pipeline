@@ -10,8 +10,9 @@ Safety and cost rules (user decisions, 2026-10-06):
   DANCECAP_RUNPOD_CAP=<dollars> overrides it.
 - Every pod gets two kill switches: an on-pod timer (`sleep N; runpodctl remove pod $RUNPOD_POD_ID`, using the
   pod-scoped key Runpod injects) and a local `finally:` delete. The ledger is updated on delete.
-- API key from RUNPOD_API_KEY or the file in DANCECAP_RUNPOD_KEY_FILE (default ~/Desktop/runpod-key.txt); it is
-  passed to runpodctl through the environment only and never printed or written.
+- API key from RUNPOD_API_KEY, else the file in DANCECAP_RUNPOD_KEY_FILE, ~/.secrets/api-keys/runpod-key.txt or
+  ~/Desktop/runpod-key.txt (key_files); it goes into the Authorization header of Runpod REST v2 calls only and is never
+  printed or written. The runpodctl commands dancecap used are served over HTTP by _ctl (REST v1 was retired 2026-11).
 - Transfers go over SSH with a dedicated key (~/.ssh/runpod_dancecap), bundled as tar files.
 
     python -m dancecap remote status          # auth check, ssh key, ledger and remaining budget
@@ -35,6 +36,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+from . import runpod_v2
 from .take import PACKAGE_ROOT
 
 LEDGER = PACKAGE_ROOT / "work" / "runpod" / "ledger.json"
@@ -81,32 +83,163 @@ class BudgetError(RuntimeError):
     pass
 
 
+def key_files() -> list[Path]:
+    """Where the API key file may be, in the order read after RUNPOD_API_KEY: DANCECAP_RUNPOD_KEY_FILE (when set), the
+    Linux PC's ~/.secrets/api-keys/runpod-key.txt, then the old Windows default ~/Desktop/runpod-key.txt."""
+    out = [Path(os.environ["DANCECAP_RUNPOD_KEY_FILE"])] if os.environ.get("DANCECAP_RUNPOD_KEY_FILE") else []
+    return out + [Path.home() / ".secrets" / "api-keys" / "runpod-key.txt", Path.home() / "Desktop" / "runpod-key.txt"]
+
+
 def _api_key() -> str:
-    key = os.environ.get("RUNPOD_API_KEY")
-    if not key:
-        f = Path(os.environ.get("DANCECAP_RUNPOD_KEY_FILE", Path.home() / "Desktop" / "runpod-key.txt"))
-        if not f.exists():
-            raise RuntimeError(f"no Runpod API key: set RUNPOD_API_KEY or create {f}")
-        key = f.read_text().strip()
-    return key
+    key = os.environ.get("RUNPOD_API_KEY", "").strip()
+    if key:
+        return key
+    for f in key_files():
+        try:
+            key = f.read_text().strip()
+        except OSError:
+            continue
+        if key:
+            return key
+    raise RuntimeError("no Runpod API key: set RUNPOD_API_KEY or create one of "
+                       + ", ".join(str(f) for f in key_files()))
 
 
-def _ctl(*args: str, check: bool = True, timeout: float = 900) -> dict | list | str:
-    env = dict(os.environ, RUNPOD_API_KEY=_api_key())
-    p = subprocess.run(["runpodctl", *args, "-o", "json"], capture_output=True, text=True, env=env, timeout=timeout)
-    out = p.stdout.strip()
-    if check and p.returncode != 0:
-        # runpodctl errors are JSON on stdout; never echo the environment
-        raise RuntimeError(f"runpodctl {' '.join(args[:2])} failed ({p.returncode}): {out[:800] or p.stderr[:800]}")
+# ---------------------------------------------------------------------------
+# _ctl: the runpodctl commands dancecap used, answered over HTTP (REST v2)
+# ---------------------------------------------------------------------------
+# runpodctl 2.15's pod commands called REST v1, which Runpod retired (rest.runpod.io is NXDOMAIN since 2026-11). The
+# commands below are served by REST v2 through rest() and return the JSON shapes `runpodctl ... -o json` printed, so
+# every caller (farm/pods.py, farm/watch.py, farm/volume.py, pod_detach.py, pipeline/runpod_view.py) and every test fake
+# keeps working. A command missing from _CTL_HTTP still falls back to the runpodctl binary (_runpodctl); none of the
+# commands dancecap runs needs it today. The pod-side kill switch (arm_killswitch) keeps its own runpodctl + curl chain.
+
+GPU_CATALOG_PATH = "/catalog/gpus?include=AVAILABILITY&product=POD"
+
+# runpodctl `pod create` flag -> (v1 create-body key, parser); the body then goes through rest(), which makes it v2
+_POD_CREATE_FLAGS = {
+    "--name": ("name", str), "--image": ("imageName", str), "--gpu-id": ("gpuTypeIds", lambda v: [v]),
+    "--gpu-count": ("gpuCount", int), "--container-disk-in-gb": ("containerDiskInGb", int),
+    "--volume-in-gb": ("volumeInGb", int), "--cloud-type": ("cloudType", str),
+    "--ports": ("ports", lambda v: [x.strip() for x in v.split(",") if x.strip()]),
+    "--data-center-ids": ("dataCenterIds", lambda v: [x.strip() for x in v.split(",") if x.strip()]),
+    "--network-volume-id": ("networkVolumeId", str), "--volume-mount-path": ("volumeMountPath", str),
+    "--env": ("env", json.loads), "--docker-args": ("dockerArgs", str), "--template-id": ("templateId", str),
+}
+
+
+def _flags(args: tuple[str, ...]) -> dict[str, str]:
+    out, i = {}, 0
+    while i < len(args):
+        a = args[i]
+        if not a.startswith("--"):
+            raise ValueError(f"unexpected argument {a!r}")
+        if "=" in a:
+            k, v = a.split("=", 1)
+            out[k] = v
+            i += 1
+        else:
+            if i + 1 >= len(args):
+                raise ValueError(f"flag {a} has no value")
+            out[a] = args[i + 1]
+            i += 2
+    return out
+
+
+def _pod_create_body(args: tuple[str, ...]) -> dict:
+    body: dict = {}
+    for flag, val in _flags(args).items():
+        if flag not in _POD_CREATE_FLAGS:
+            raise ValueError(f"pod create: flag {flag} has no REST v2 equivalent here")
+        key, parse = _POD_CREATE_FLAGS[flag]
+        body[key] = parse(val)
+    body.setdefault("computeType", "GPU")
+    return body
+
+
+def _ssh_info(pod_id: str) -> dict:
+    p = rest("GET", f"/pods/{pod_id}", timeout=60)
+    found = _direct_ssh(p) if isinstance(p, dict) else None
+    if not found:
+        return {"id": pod_id, "name": (p or {}).get("name"), "error": "no direct ssh endpoint (22/tcp on a public IP) yet"}
+    return {"id": pod_id, "name": p.get("name"), "ip": found[0], "port": found[1],
+            "ssh_command": f"ssh root@{found[0]} -p {found[1]}"}
+
+
+def _ssh_keys() -> list[str]:
+    d = rest("GET", "/account/ssh-keys", timeout=30)
+    return [str(x).strip() for x in (d.get("keys") if isinstance(d, dict) else None) or [] if str(x).strip()]
+
+
+def _ssh_add_key(args: tuple[str, ...]) -> dict:
+    """PUT /account/ssh-keys replaces the whole list: read, append, PUT (an existing key is not added twice)."""
+    f = _flags(args)
+    line = (Path(f["--key-file"]).read_text() if "--key-file" in f else f.get("--key", "")).strip()
+    if not runpod_v2.SSH_KEY_RE.match(line):
+        raise ValueError("ssh add-key: not an authorized_keys line")
+    keys = _ssh_keys()
+    if any(k.split()[1:2] == line.split()[1:2] for k in keys):
+        return {"added": False, "keys": len(keys)}
+    bad = [i for i, k in enumerate(keys) if not runpod_v2.SSH_KEY_RE.match(k)]
+    if bad:   # the PUT would be rejected as a whole (and must never drop a key the account has)
+        raise RuntimeError(f"ssh add-key: account key #{bad[0]} is malformed; fix it on runpod.io first")
+    rest("PUT", "/account/ssh-keys", {"keys": keys + [line]}, timeout=30)
+    return {"added": True, "keys": len(keys) + 1}
+
+
+def _user() -> dict:
+    bal = rest("GET", "/billing/balance", timeout=30)
     try:
-        return json.loads(out) if out else {}
-    except json.JSONDecodeError:
-        return out
+        lim = rest("GET", "/account/limits", timeout=30)
+    except Exception:  # noqa: BLE001 - the balance alone is what the budget needs
+        lim = None
+    return runpod_v2.user(bal, lim)
 
 
-def _ctl_rc(*args: str, timeout: float = 900) -> tuple[int, dict | list | str]:
-    """Like `_ctl(check=False)` but also returns the exit code: a failed `pod delete` prints a JSON error object and exits 1, and
-    that must not be read as success."""
+def _volume_create(args: tuple[str, ...]) -> dict:
+    f = _flags(args)
+    body = {"name": f["--name"], "size": int(f["--size"]), "dataCenter": f["--data-center-id"]}
+    if f.get("--type"):
+        body["type"] = f["--type"]
+    return runpod_v2.network_volume(rest("POST", "/network-volumes", body, timeout=120))
+
+
+def _pod_delete(pod_id: str) -> dict:
+    rest("DELETE", f"/pods/{pod_id}", timeout=DELETE_CALL_TIMEOUT)
+    return {"deleted": pod_id}
+
+
+# (command words) -> fn(rest of argv) ; the translation table between runpodctl and REST v2
+_CTL_HTTP = {
+    ("user",): lambda a: _user(),
+    ("gpu", "list"): lambda a: [runpod_v2.gpu(g) for g in (rest("GET", GPU_CATALOG_PATH, timeout=60) or {}).get("gpus") or []],
+    ("pod", "list"): lambda a: rest("GET", "/pods", timeout=DELETE_CALL_TIMEOUT),
+    ("pod", "get"): lambda a: rest("GET", f"/pods/{a[0]}", timeout=60),
+    ("pod", "delete"): lambda a: _pod_delete(a[0]),
+    ("pod", "remove"): lambda a: _pod_delete(a[0]),
+    ("remove", "pod"): lambda a: _pod_delete(a[0]),
+    ("pod", "create"): lambda a: rest("POST", "/pods", _pod_create_body(a), timeout=180),
+    ("ssh", "list-keys"): lambda a: {"keys": [runpod_v2.ssh_key_row(k) for k in _ssh_keys()]},
+    ("ssh", "add-key"): _ssh_add_key,
+    ("ssh", "info"): lambda a: _ssh_info(a[0]),
+    ("network-volume", "list"): lambda a: [runpod_v2.network_volume(v) for v in
+                                           (lambda d: d if isinstance(d, list) else (d or {}).get("networkVolumes")
+                                            or (d or {}).get("volumes") or [])(rest("GET", "/network-volumes", timeout=60))],
+    ("network-volume", "get"): lambda a: runpod_v2.network_volume(rest("GET", f"/network-volumes/{a[0]}", timeout=60)),
+    ("network-volume", "create"): _volume_create,
+}
+
+
+def _ctl_lookup(args: tuple[str, ...]):
+    for n in (2, 1):
+        fn = _CTL_HTTP.get(tuple(args[:n]))
+        if fn:
+            return fn, tuple(args[n:])
+    return None, ()
+
+
+def _runpodctl(*args: str, timeout: float = 900) -> tuple[int, dict | list | str]:
+    """The runpodctl binary, for a command _CTL_HTTP does not know (none of dancecap's own today)."""
     env = dict(os.environ, RUNPOD_API_KEY=_api_key())
     p = subprocess.run(["runpodctl", *args, "-o", "json"], capture_output=True, text=True, env=env, timeout=timeout)
     out = p.stdout.strip()
@@ -114,6 +247,28 @@ def _ctl_rc(*args: str, timeout: float = 900) -> tuple[int, dict | list | str]:
         return p.returncode, (json.loads(out) if out else {})
     except json.JSONDecodeError:
         return p.returncode, out or p.stderr.strip()
+
+
+def _ctl_rc(*args: str, timeout: float = 900) -> tuple[int, dict | list | str]:
+    """(exit code, JSON) as `runpodctl <args> -o json` gave it: 0 + the data, or 1 + {"error": <message>, "status": <HTTP>}
+    (a failed `pod delete` must not be read as success). Served over HTTP; the key goes in a header only."""
+    fn, rest_args = _ctl_lookup(args)
+    if fn is None:
+        return _runpodctl(*args, timeout=timeout)
+    try:
+        return 0, fn(rest_args)
+    except Exception as e:  # noqa: BLE001 - HTTP error, network down, bad argv: an error object, as runpodctl printed
+        return 1, {"error": f"{' '.join(args[:2])}: {str(e)[:700]}", "status": getattr(e, "status", None)}
+
+
+def _ctl(*args: str, check: bool = True, timeout: float = 900) -> dict | list | str:
+    """`runpodctl <args> -o json` over HTTP (see _CTL_HTTP). check=True raises RuntimeError on a failure; check=False
+    returns the {"error": ...} object instead."""
+    rc, out = _ctl_rc(*args, timeout=timeout)
+    if check and rc != 0:
+        msg = out.get("error") if isinstance(out, dict) else str(out)
+        raise RuntimeError(f"runpod {' '.join(args[:2])} failed ({rc}): {str(msg)[:800]}")
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -710,31 +865,86 @@ def option_price(gpu: str, cloud: str) -> float | None:
     return gpu_price(gpu, cloud)
 
 
-REST = "https://rest.runpod.io/v1"
-REST_V2 = "https://api.runpod.io/v2"   # the catalog with per-data-center CPU availability
+REST = "https://api.runpod.io/v2"      # REST v2: pods, catalog, account, billing, ssh keys, network volumes
+REST_V2 = REST                         # kept for callers that name it (the CPU catalog)
+REST_V1_RETIRED = "https://rest.runpod.io/v1"   # NXDOMAIN since 2026-11; a caller passing it is sent to v2
+_POD_PATH = re.compile(r"/pods(?:/(?P<id>[^/?]+))?(?P<query>\?.*)?")
+LIST_MAX_PAGES = 50
 
 
 class RestError(RuntimeError):
-    pass
+    """An HTTP error from Runpod: `status` = the HTTP code; the message carries v2's {title, status, detail} body."""
+
+    def __init__(self, msg: str, status: int | None = None, retry_after: float | None = None):
+        super().__init__(msg)
+        self.status = status
+        self.retry_after = retry_after
+
+
+def _http(method: str, path: str, body: dict | None = None, timeout: float = 60, base: str = REST):
+    """One raw Runpod HTTP call -> parsed JSON ({} for an empty body, e.g. DELETE's 204). The API key goes in the
+    Authorization header only, never into a log or an error. A 429 on a GET/DELETE is retried once after Retry-After."""
+    import urllib.error
+    import urllib.request
+    for attempt in range(2):
+        req = urllib.request.Request(f"{base}{path}", method=method,
+                                     data=json.dumps(body).encode() if body is not None else None,
+                                     headers={"Authorization": f"Bearer {_api_key()}", "Content-Type": "application/json",
+                                              "Accept": "application/json",
+                                              "User-Agent": "dancecap-farm/1.0 (+curl-compatible)"})  # urllib's default UA gets a Cloudflare 1010
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                raw = r.read().decode()
+                return json.loads(raw) if raw.strip() else {}
+        except urllib.error.HTTPError as e:
+            try:
+                ra = float(e.headers.get("Retry-After") or 0)
+            except (TypeError, ValueError):
+                ra = 0.0
+            if e.code == 429 and attempt == 0 and method in ("GET", "DELETE") and ra <= 30:
+                time.sleep(max(1.0, ra))
+                continue
+            raise RestError(f"{method} {path}: HTTP {e.code}: {e.read().decode(errors='replace')[:600]}",
+                            status=e.code, retry_after=ra or None) from None
+    raise RestError(f"{method} {path}: HTTP 429", status=429)
 
 
 def rest(method: str, path: str, body: dict | None = None, timeout: float = 60, base: str = REST):
-    """Runpod REST (v1 by default; the API key goes in the Authorization header only, never into a log or an error)."""
-    import urllib.error
-    import urllib.request
-    req = urllib.request.Request(f"{base}{path}", method=method, data=json.dumps(body).encode() if body is not None else None,
-                                 headers={"Authorization": f"Bearer {_api_key()}", "Content-Type": "application/json",
-                                          "User-Agent": "dancecap-farm/1.0 (+curl-compatible)"})  # urllib's default UA gets a Cloudflare 1010
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            raw = r.read().decode()
-            return json.loads(raw) if raw else {}
-    except urllib.error.HTTPError as e:
-        raise RestError(f"{method} {path}: HTTP {e.code}: {e.read().decode()[:600]}") from None
+    """Runpod REST v2, spoken in v1 terms for the pod routes (runpod_v2 holds the tables): a v1 POST /pods body is
+    translated to v2; every pod record that comes back gains the v1 names (desiredStatus, costPerHr, gpuTypeId, ...);
+    GET /pods returns the whole list (v2 pages are followed), as v1 did. Every other path is passed through as is."""
+    if base == REST_V1_RETIRED:
+        base = REST
+    m = _POD_PATH.fullmatch(path.split("#")[0]) if base == REST else None
+    if m is None:
+        return _http(method, path, body, timeout, base)
+    if method == "POST" and not m.group("id") and runpod_v2.is_v1_create(body):
+        body = runpod_v2.create_body(body)
+    elif method == "POST" and not m.group("id") and isinstance(body, dict):
+        body = {**body, "startSsh": body.get("startSsh", True)}   # a native v2 body too: no startSsh = no ssh key
+    if method == "GET" and not m.group("id"):
+        rows, cursor = [], None
+        for _ in range(LIST_MAX_PAGES):
+            q = m.group("query") or ""
+            if cursor:
+                from urllib.parse import quote
+                q = f"{q}{'&' if q else '?'}cursor={quote(str(cursor))}"
+            d = _http("GET", f"/pods{q}", None, timeout, base)
+            if isinstance(d, list):   # an unpaginated answer
+                return [runpod_v2.pod(x) for x in d]
+            rows += [runpod_v2.pod(x) for x in (d.get("pods") or [])]
+            pg = d.get("pagination") or {}
+            cursor = pg.get("nextCursor")
+            if not pg.get("hasNextPage") or not cursor:
+                return rows
+        raise RestError(f"GET /pods: more than {LIST_MAX_PAGES} pages")
+    d = _http(method, path, body, timeout, base)
+    return runpod_v2.pod(d) if isinstance(d, dict) and d.get("id") else d
 
 
 def _machine(pod_json: dict | None) -> dict:
-    """{vcpu, ram_gb} from a pod record (REST shape: vcpuCount, memoryInGb); missing values are left out."""
+    """{vcpu, ram_gb} from a pod record (v1 names vcpuCount, memoryInGb, which rest() adds from v2's gpu{} / cpu{}; the
+    v1 `machine` block, which v2 no longer has, is still read when present); missing values are left out."""
     out = {}
     for k, src in (("vcpu", "vcpuCount"), ("ram_gb", "memoryInGb")):
         v = (pod_json or {}).get(src)
@@ -805,8 +1015,9 @@ def stock_in(gpu: str, dc: str) -> bool:
 
 def _create_option(name: str, gpu: str, cloud: str, image: str, disk_gb: int, min_ram_gb: float | None = None,
                    min_vcpu: float | None = None, volume: dict | None = None, dcs: list[str] | None = None) -> dict:
-    """Create the pod of one option -> the create response ({id, costPerHr, ...}). A GPU pod goes through runpodctl, or
-    through REST when the jobs set host minimums (runpodctl has no flag for them) or it is a COMMUNITY pod (runpodctl 3.x
+    """Create the pod of one option -> the create response ({id, costPerHr, ...}). Both routes end in POST /v2/pods (the
+    `pod create` argv is translated by _ctl); the argv route is kept for a plain SECURE GPU pod, the body route is used
+    when the jobs set host minimums (runpodctl has no flag for them) or it is a COMMUNITY pod (runpodctl 3.x
     has no --public-ip: every community create failed with "unknown flag", 2026-10-25; REST asks supportPublicIp); a CPU
     pod through REST. Port 22/tcp is
     requested at creation (without it Runpod gives only its ssh proxy, which can't scp). REST pods get a unique name so a
@@ -829,7 +1040,7 @@ def _create_option(name: str, gpu: str, cloud: str, image: str, disk_gb: int, mi
                 except RestError as e:
                     # the catalog can list a data center the REST schema does not know (2026-10-24: HTTP 400
                     # "dataCenterIds/items/enum"): without the hint Runpod picks one with stock itself
-                    if "HTTP 400" not in str(e) or "dataCenterIds" not in str(e):
+                    if not ("HTTP 400" in str(e) or "HTTP 422" in str(e)) or "dataCenterIds" not in str(e):
                         raise
                     body.pop("dataCenterIds")
         else:
@@ -1092,7 +1303,10 @@ def arm_killswitch(p: "Pod", max_minutes: float) -> dict:
     # optional step still fits (mamma_chunks gate --fallback full)
     ks = (f"echo $(( $(date +%s) + {secs} )) > /workspace/.dancecap_kill_at; "
           r"set -a; . <(tr '\0' '\n' < /proc/1/environ | grep -E '^RUNPOD_(API_KEY|POD_ID)='); set +a; "
-          f"sleep {secs}; runpodctl pod delete $RUNPOD_POD_ID || runpodctl remove pod $RUNPOD_POD_ID")
+          f"sleep {secs}; runpodctl pod delete $RUNPOD_POD_ID || runpodctl remove pod $RUNPOD_POD_ID || "
+          # an image's runpodctl 2.x calls the retired REST v1 for `pod delete`: REST v2 directly, the key on stdin (not argv)
+          "printf 'Authorization: Bearer %s\\n' \"$RUNPOD_API_KEY\" | curl -fsS -m 60 -X DELETE -H @- "
+          f"{REST}/pods/$RUNPOD_POD_ID")
     p.run(f"nohup bash -c {shlex.quote(ks)} >/tmp/killswitch.log 2>&1 < /dev/null &", check=False, timeout=60)
     try:
         out = p.output(f"sleep 1; pgrep -a -x sleep | grep -q ' {secs}$' && echo timer=1 || echo timer=0; "
@@ -1122,16 +1336,37 @@ def _record(pod_id: str, name: str, gpu: str, cloud: str, cost: float, max_minut
             _save_ledger(rows)
 
 
+RUNNING_NO_SSH_GRACE_S = 90.0   # a RUNNING v2 pod still without ssh.direct after this is taken as having no public IP
+
+
 def _wait_running(pod_id: str, timeout_s: float) -> dict | None:
-    """Poll until the container runs and port 22 is publicly mapped; None on timeout (caller deletes the pod)."""
+    """Poll until the container runs and port 22 is publicly mapped; None on timeout (caller deletes the pod).
+
+    Gives up early (None, so the caller deletes at once) on a v2 ERROR pod, and on one that has been RUNNING for
+    RUNNING_NO_SSH_GRACE_S without ssh.direct: v2 has no supportPublicIp, so a community host without a public IP never
+    gets a direct port and waiting out the whole timeout would only bill. Not a broken host, just no public IP."""
     deadline = time.time() + timeout_s
     last = None
+    running_since = None
     while time.time() < deadline:
         p = _ctl("pod", "get", pod_id, check=False)
         if isinstance(p, dict):
             last = p
-            if _direct_ssh(p):
+            status = str(p.get("status") or "").upper()
+            # v2 can keep ssh.direct on a stopped pod: only a running one counts (a v1 record without `status` passes)
+            if _direct_ssh(p) and (status or "RUNNING") == "RUNNING":
                 return p
+            if status == "ERROR":
+                print(f"[runpod] {pod_id}: status=ERROR (container in an unrecoverable error state); giving up")
+                return None
+            if status == "RUNNING":
+                running_since = running_since or time.time()
+                if time.time() - running_since >= RUNNING_NO_SSH_GRACE_S:
+                    print(f"[runpod] {pod_id}: RUNNING for {RUNNING_NO_SSH_GRACE_S:.0f} s with no direct ssh port "
+                          f"(host has no public IP?); giving up. ssh={json.dumps(p.get('ssh'))[:200]}")
+                    return None
+            else:
+                running_since = None
         time.sleep(10)
     if last:  # say why, so a running-but-unreachable pod isn't mistaken for one that never started
         rt = last.get("runtime") or {}
@@ -1173,7 +1408,9 @@ class PodDeleteError(RuntimeError):
 
 DELETE_WAITS = (3.0, 8.0, 20.0)   # pause before attempt 2, 3, 4
 DELETE_CONFIRM_WAIT = 4.0         # between the 3 looks at the pod list that confirm a delete
-DELETE_CALL_TIMEOUT = 90.0        # one `runpodctl pod delete` / `pod list` call (the old default of 900 s could freeze a watcher cycle)
+DELETE_CALL_TIMEOUT = 90.0        # one pod delete / pod list call (the old default of 900 s could freeze a watcher cycle)
+# not ERROR: a v2 ERROR pod still exists, holds its machine and may bill, so it stays present (and open in the ledger)
+# until it is deleted; farm/watch.py POD_GONE_STATUSES agrees
 GONE_STATUSES = ("EXITED", "TERMINATED", "STOPPED", "DELETED")
 _NOT_FOUND = ("not found", "no such", "does not exist", "404", "unknown pod")
 

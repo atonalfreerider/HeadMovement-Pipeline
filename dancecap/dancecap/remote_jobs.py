@@ -48,7 +48,7 @@ import tarfile
 import time
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from . import env
 from .take import PACKAGE_ROOT, WORKSPACE
@@ -484,7 +484,8 @@ def order_jobs(jobs: list[JobSpec]) -> list[JobSpec]:
 
 
 def archive_arc(job: JobSpec, local: str) -> str:
-    return f"dancecap/work/runpod/archives/{job.name}/{Path(local).name}"
+    # PureWindowsPath splits on both / and \: a job spec written on the Windows PC names C:\... paths
+    return f"dancecap/work/runpod/archives/{job.name}/{PureWindowsPath(local).name}"
 
 
 def effective_inputs(job: JobSpec, batch: list[JobSpec]) -> list[tuple[str, str]]:

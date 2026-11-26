@@ -468,3 +468,263 @@ def test_remote_run_passes_clouds_to_the_session(monkeypatch):
     seen.clear()
     cli._cmd_remote_jobs(argparse.Namespace(**base, parallel=False, clouds=None))
     assert seen["session"]["clouds"] is None
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# REST v2 (rest.runpod.io/v1 retired 2026-11): translation table + _ctl over HTTP (offline; shapes from the v2 OpenAPI spec)
+# ---------------------------------------------------------------------------------------------------------------
+from dancecap import runpod_v2  # noqa: E402
+
+V2_POD = {   # GET /v2/pods/{id} of a running GPU pod (spec example shape, documentation ids/IPs)
+    "id": "podv2example1", "name": "dancecap-fit-abc123", "status": "RUNNING", "cost": 0.89, "image": remote.DEFAULT_IMAGE,
+    "disk": 80, "cloud": "SECURE", "dataCenterId": "EU-RO-1", "startedAt": "2026-11-26T10:00:00Z",
+    "createdAt": "2026-11-26T09:59:00Z", "args": "", "env": {}, "ports": ["22/tcp"],
+    "gpu": {"id": "NVIDIA GeForce RTX 4090", "count": 1, "vcpuCount": 16, "memory": 62},
+    "mounts": {"network": [{"volumeId": "vol123", "path": "/hmvol"}]},
+    "runtime": {"uptime": 120, "ports": [{"ip": "100.64.0.10", "private": 19123, "public": 60758, "type": "http"},
+                                         {"ip": "203.0.113.10", "private": 22, "public": 11793, "type": "tcp"}]},
+    "ssh": {"direct": {"host": "203.0.113.10", "port": 11793, "username": "root", "command": "ssh root@203.0.113.10 -p 11793"},
+            "proxy": {"host": "ssh.runpod.io", "port": 22, "username": "x", "command": "ssh x@ssh.runpod.io"}},
+}
+V2_LIST_PODS = [{**V2_POD, "runtime": None, "ssh": {"direct": None, "proxy": None}},
+                {"id": "podcpu1", "name": "hm-farm-gw", "status": "EXITED", "cost": 0.07, "cloud": "SECURE",
+                 "cpu": {"id": "cpu5c", "vcpuCount": 2, "memory": 4}, "runtime": None, "startedAt": None}]
+V2_GPU = {"id": "NVIDIA GeForce RTX 4090", "name": "RTX 4090", "memory": 24, "secure": True, "community": True,
+          "price": {"community": 0.34, "secure": 0.89, "serverless": 1.34}, "availability": "LOW",
+          "dataCenters": [{"availability": "LOW", "id": "EU-RO-1", "name": "EU-RO-1"},
+                          {"availability": "NONE", "id": "US-TX-3", "name": "US-TX-3"}]}
+
+
+def test_v2_pod_record_gains_the_v1_names():
+    p = runpod_v2.pod(V2_POD)
+    assert (p["desiredStatus"], p["costPerHr"], p["imageName"], p["gpuTypeId"], p["containerDiskInGb"]) == \
+        ("RUNNING", 0.89, remote.DEFAULT_IMAGE, "NVIDIA GeForce RTX 4090", 80)
+    assert (p["vcpuCount"], p["memoryInGb"], p["cloudType"], p["lastStartedAt"], p["uptimeSeconds"]) == \
+        (16, 62, "SECURE", "2026-11-26T10:00:00Z", 120)
+    assert (p["networkVolumeId"], p["volumeMountPath"], p["publicIp"], p["portMappings"]) == \
+        ("vol123", "/hmvol", "203.0.113.10", {"22": 11793})
+    tcp = p["runtime"]["ports"][1]
+    assert (tcp["privatePort"], tcp["publicPort"], tcp["isIpPublic"]) == (22, 11793, True)
+    assert p["runtime"]["ports"][0]["isIpPublic"] is False and p["runtime"]["uptimeInSeconds"] == 120
+    assert p["status"] == "RUNNING" and p["gpu"] == V2_POD["gpu"]               # additive: the v2 keys stay
+    assert remote._direct_ssh(p) == ("203.0.113.10", 11793) and remote._machine(p) == {"vcpu": 16.0, "ram_gb": 62.0}
+    cpu = runpod_v2.pod(V2_LIST_PODS[1])
+    assert (cpu["desiredStatus"], cpu["vcpuCount"], cpu["memoryInGb"], cpu["cpuFlavorId"]) == ("EXITED", 2, 4, "cpu5c")
+    assert runpod_v2.pod({"id": "x", "status": "PROVISIONING"})["desiredStatus"] == "RUNNING"
+    v1 = {"id": "x", "desiredStatus": "RUNNING", "costPerHr": 1.0}
+    assert runpod_v2.pod(v1) == v1                                               # a v1 record passes through
+    assert remote._pod_present(runpod_v2.pod({"id": "x", "status": "ERROR"}))     # an ERROR pod still exists and may bill
+    assert not remote._pod_present(runpod_v2.pod({"id": "x", "status": "TERMINATED"}))
+
+
+def test_v1_create_bodies_translate_to_v2():
+    gpu = runpod_v2.create_body({"name": "dancecap-t-1", "imageName": "img", "cloudType": "COMMUNITY", "containerDiskInGb": 80,
+                                 "volumeInGb": 0, "ports": ["22/tcp"], "computeType": "GPU", "gpuTypeIds": ["G"],
+                                 "gpuCount": 1, "minRAMPerGPU": 60, "minVCPUPerGPU": 8, "supportPublicIp": True})
+    assert gpu == {"name": "dancecap-t-1", "image": "img", "cloud": "COMMUNITY", "disk": 80, "ports": ["22/tcp"],
+                   "startSsh": True, "gpu": {"id": "G", "count": 1, "minRamPerGpu": 60, "minVcpuCountPerGpu": 8}}
+    cpu = runpod_v2.create_body({"name": "n", "imageName": "img", "computeType": "CPU", "cloudType": "SECURE",
+                                 "cpuFlavorIds": ["cpu5c"], "vcpuCount": 2, "dataCenterIds": ["EU-RO-1"],
+                                 "containerDiskInGb": 20, "ports": ["22/tcp"], "env": {"A": "1"},
+                                 "networkVolumeId": "vol123", "volumeMountPath": "/workspace",
+                                 "dockerStartCmd": ["bash", "/workspace/hm/bin/pod_entry.sh"]})
+    assert cpu == {"name": "n", "image": "img", "cloud": "SECURE", "cpu": {"id": "cpu5c", "vcpuCount": 2},
+                   "dataCenterIds": ["EU-RO-1"], "disk": 20, "ports": ["22/tcp"], "env": {"A": "1"},
+                   "mounts": {"network": [{"volumeId": "vol123", "path": "/workspace"}]},
+                   "cmd": ["bash", "/workspace/hm/bin/pod_entry.sh"], "startSsh": True}
+    assert runpod_v2.create_body({"name": "n", "gpuTypeIds": ["G"], "volumeInGb": 5, "dockerArgs": "bash x"})["mounts"] == \
+        {"persistent": {"size": 10, "path": "/workspace"}}
+    assert not runpod_v2.is_v1_create(gpu) and runpod_v2.is_v1_create({"imageName": "x"})
+
+
+def test_v2_gpu_catalog_row_gains_the_runpodctl_names():
+    g = runpod_v2.gpu(V2_GPU)
+    assert (g["gpuId"], g["displayName"], g["memoryInGb"], g["secureCloud"], g["communityCloud"]) == \
+        ("NVIDIA GeForce RTX 4090", "RTX 4090", 24, True, True)
+    assert (g["securePricePerHr"], g["communityPricePerHr"], g["stockStatus"], g["available"]) == (0.89, 0.34, "Low", True)
+    assert g["dataCenterAvailability"] == [{"dataCenterId": "EU-RO-1", "stockStatus": "Low"},
+                                           {"dataCenterId": "US-TX-3", "stockStatus": "none"}]
+    assert runpod_v2.gpu({**V2_GPU, "availability": "NONE"})["stockStatus"] is None
+
+
+class FakeV2:
+    """The REST v2 server as remote._http sees it (rest()'s translation and _ctl's dispatch run for real)."""
+
+    def __init__(self):
+        self.calls, self.keys = [], ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOtherKeyOtherKeyOtherKeyOtherKeyOther1 laptop"]
+
+    def __call__(self, method, path, body=None, timeout=60, base=remote.REST):
+        self.calls.append((method, path, body))
+        if (method, path) == ("GET", "/pods"):
+            return {"pagination": {"hasNextPage": True, "nextCursor": "c1"}, "pods": V2_LIST_PODS[:1]}
+        if (method, path) == ("GET", "/pods?cursor=c1"):
+            return {"pagination": {"hasNextPage": False, "nextCursor": None}, "pods": V2_LIST_PODS[1:]}
+        if (method, path) == ("GET", "/pods/podv2example1"):
+            return V2_POD
+        if method == "GET" and path.startswith("/pods/"):
+            raise remote.RestError(f"GET {path}: HTTP 404: " + json.dumps({"detail": "pod not found", "status": 404,
+                                                                             "title": "Not Found"}), status=404)
+        if (method, path) == ("DELETE", "/pods/podv2example1"):
+            return {}
+        if (method, path) == ("POST", "/pods"):
+            return {**V2_POD, "id": "podnew", "name": body["name"], "runtime": None}
+        if path.startswith("/catalog/gpus"):
+            return {"gpus": [V2_GPU]}
+        if path == "/billing/balance":
+            return {"balanceAmount": 22.6, "billingMode": "PREPAID"}
+        if path == "/account/limits":
+            return {"spendRate": {"current": 0.015, "limit": 80}, "serverlessWorkers": {"limit": 10}}
+        if (method, path) == ("GET", "/account/ssh-keys"):
+            return {"keys": list(self.keys)}
+        if (method, path) == ("PUT", "/account/ssh-keys"):
+            self.keys = list(body["keys"])
+            return {"keys": self.keys}
+        if path.startswith("/network-volumes/"):
+            return {"id": "vol123", "name": "hm-farm", "size": 150, "dataCenter": "EU-RO-1", "type": "STANDARD"}
+        raise AssertionError((method, path))
+
+
+def _live_rest(monkeypatch):
+    """Undo conftest's offline guard for rest() only: every call still ends in the fake _http."""
+    fake = FakeV2()
+    monkeypatch.setattr(remote, "rest", _REAL_REST)
+    monkeypatch.setattr(remote, "_http", fake)
+    return fake
+
+
+_REAL_REST = remote.rest   # captured at import, before conftest's autouse fixture patches it
+
+
+def test_ctl_pod_commands_are_served_by_rest_v2(monkeypatch):
+    fake = _live_rest(monkeypatch)
+    pods = remote._ctl("pod", "list")
+    assert [p["id"] for p in pods] == ["podv2example1", "podcpu1"] and pods[1]["desiredStatus"] == "EXITED"
+    assert [c[1] for c in fake.calls] == ["/pods", "/pods?cursor=c1"]               # pages followed
+    assert set(remote.listed_pods()) == {"podv2example1", "podcpu1"}
+    got = remote._ctl("pod", "get", "podv2example1", check=False)
+    assert got["desiredStatus"] == "RUNNING" and remote._direct_ssh(got) == ("203.0.113.10", 11793)
+    assert remote._pod_ssh({"id": "podv2example1"}) == ("203.0.113.10", 11793)     # `ssh info` route
+    rc, out = remote._ctl_rc("pod", "delete", "podv2example1")
+    assert (rc, out) == (0, {"deleted": "podv2example1"}) and ("DELETE", "/pods/podv2example1", None) in fake.calls
+    rc, out = remote._ctl_rc("pod", "get", "nope")
+    assert rc == 1 and out["status"] == 404 and "not found" in json.dumps(out)    # _delete's already-gone check
+    err = remote._ctl("pod", "get", "nope", check=False)
+    assert "error" in err
+    try:
+        remote._ctl("pod", "get", "nope")
+        raise AssertionError("check=True must raise")
+    except RuntimeError as e:
+        assert "404" in str(e)
+
+
+def test_ctl_pod_create_argv_posts_a_v2_body(monkeypatch):
+    fake = _live_rest(monkeypatch)
+    made = remote._ctl("pod", "create", "--name", "hm-farm-t", "--image", "img", "--gpu-id", "NVIDIA L4", "--cloud-type",
+                       "SECURE", "--data-center-ids", "EU-RO-1", "--container-disk-in-gb", "40", "--ports", "22/tcp",
+                       "--env", json.dumps({"A": "1"}), "--network-volume-id", "vol123", "--volume-mount-path",
+                       "/workspace", "--docker-args", "bash /workspace/hm/bin/pod_entry.sh")
+    body = fake.calls[-1][2]
+    assert body == {"name": "hm-farm-t", "image": "img", "gpu": {"id": "NVIDIA L4", "count": 1}, "cloud": "SECURE",
+                    "dataCenterIds": ["EU-RO-1"], "disk": 40, "ports": ["22/tcp"], "env": {"A": "1"},
+                    "mounts": {"network": [{"volumeId": "vol123", "path": "/workspace"}]},
+                    "args": "bash /workspace/hm/bin/pod_entry.sh", "startSsh": True}
+    assert made["id"] == "podnew" and made["costPerHr"] == 0.89
+    # the REST route of _create_option: a v1 body through rest() -> translated too
+    remote._rest_create({"name": "dancecap-x-1", "imageName": "img", "cloudType": "COMMUNITY", "containerDiskInGb": 80,
+                         "volumeInGb": 0, "ports": ["22/tcp"], "computeType": "GPU", "gpuTypeIds": ["G"], "gpuCount": 1,
+                         "supportPublicIp": True})
+    assert fake.calls[-1][2]["gpu"] == {"id": "G", "count": 1} and "supportPublicIp" not in fake.calls[-1][2]
+    assert fake.calls[-1][2]["startSsh"] is True
+    # a farm CPU body (v1 names) and a body already in v2 names: both ask for the account's ssh keys
+    remote.rest("POST", "/pods", {"name": "n", "imageName": "img", "computeType": "CPU", "cloudType": "SECURE",
+                                  "cpuFlavorIds": ["cpu5c"], "vcpuCount": 2, "ports": ["22/tcp"]})
+    assert fake.calls[-1][2]["startSsh"] is True and fake.calls[-1][2]["cpu"] == {"id": "cpu5c", "vcpuCount": 2}
+    remote.rest("POST", "/pods", {"name": "n", "image": "img", "gpu": {"id": "G", "count": 1}, "ports": ["22/tcp"]})
+    assert fake.calls[-1][2]["startSsh"] is True
+
+
+def _fake_clock(monkeypatch, statuses):
+    """_wait_running against a scripted list of pod records; time advances 10 s per sleep."""
+    now = [1000.0]
+    seq = iter(statuses)
+    monkeypatch.setattr(remote.time, "time", lambda: now[0])
+    monkeypatch.setattr(remote.time, "sleep", lambda s: now.__setitem__(0, now[0] + s))
+    monkeypatch.setattr(remote, "_ctl", lambda *a, **k: next(seq))
+    return now
+
+
+def test_wait_running_gives_up_early_on_running_without_direct_ssh(monkeypatch):
+    now = _fake_clock(monkeypatch, [{"id": "p", "status": "STARTING", "ssh": {"direct": None}}] * 3
+                      + [{"id": "p", "status": "RUNNING", "ssh": {"direct": None}}] * 100)
+    assert remote._wait_running("p", 6 * 60) is None
+    assert now[0] - 1000.0 < 6 * 60 - 60                      # well before the start timeout
+
+
+def test_wait_running_gives_up_on_error_and_returns_a_reachable_pod(monkeypatch):
+    now = _fake_clock(monkeypatch, [{"id": "p", "status": "STARTING"}, {"id": "p", "status": "ERROR"}])
+    assert remote._wait_running("p", 6 * 60) is None and now[0] - 1000.0 == 10
+    ok = {"id": "p", "status": "RUNNING", "ssh": {"direct": {"host": "203.0.113.10", "port": 2222}}}
+    _fake_clock(monkeypatch, [{"id": "p", "status": "RUNNING", "ssh": {"direct": None}}] * 3 + [ok])
+    assert remote._wait_running("p", 6 * 60) == ok
+
+
+def test_ctl_account_gpu_and_volume_commands(monkeypatch):
+    _live_rest(monkeypatch)
+    assert remote._ctl("user") == {"clientBalance": 22.6, "billingMode": "PREPAID", "currentSpendPerHr": 0.015,
+                                   "spendLimit": 80}
+    rows = remote.gpu_list()
+    assert rows[0]["gpuId"] == "NVIDIA GeForce RTX 4090" and remote.gpu_price("NVIDIA GeForce RTX 4090", "SECURE") == 0.89
+    assert remote.stock_in("NVIDIA GeForce RTX 4090", "EU-RO-1") and not remote.stock_in("NVIDIA GeForce RTX 4090", "US-TX-3")
+    t = remote.gpu_table()
+    assert t[0]["gpu"] == "NVIDIA GeForce RTX 4090" and t[0]["datacenters"] == ["EU-RO-1"] and t[0]["stock"] == "Low"
+    vol = remote._ctl("network-volume", "get", "vol123")
+    assert vol["dataCenterId"] == "EU-RO-1" and vol["size"] == 150
+
+
+def test_ensure_ssh_key_appends_once_through_v2(tmp_path, monkeypatch):
+    fake = _live_rest(monkeypatch)
+    key = tmp_path / "runpod_dancecap"
+    key.write_text("private")
+    import base64
+    blob = base64.b64encode(b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20" + bytes(range(32))).decode()
+    key.with_suffix(".pub").write_text(f"ssh-ed25519 {blob} dancecap-runpod\n")
+    monkeypatch.setattr(remote, "SSH_KEY", key)
+    remote.ensure_ssh_key()
+    puts = [c for c in fake.calls if c[0] == "PUT"]
+    assert len(puts) == 1 and len(puts[0][2]["keys"]) == 2 and puts[0][2]["keys"][0].endswith("laptop")   # read, append, PUT
+    remote.ensure_ssh_key()
+    assert len([c for c in fake.calls if c[0] == "PUT"]) == 1                     # already there: no second PUT
+    rows = remote._ctl("ssh", "list-keys")["keys"]
+    assert rows[1]["name"] == "dancecap-runpod" and rows[1]["fingerprint"].startswith("SHA256:")
+    fake.keys.append("garbage")
+    key.with_suffix(".pub").write_text("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINewNewNewNewNewNewNewNewNewNewNewNewNew1 other\n")
+    try:
+        remote.ensure_ssh_key()
+        raise AssertionError("a malformed account key must stop the PUT")
+    except RuntimeError as e:
+        assert "malformed" in str(e)
+
+
+def test_api_key_order(tmp_path, monkeypatch):
+    monkeypatch.setattr(remote.Path, "home", lambda: tmp_path)
+    monkeypatch.delenv("DANCECAP_RUNPOD_KEY_FILE", raising=False)
+    monkeypatch.setenv("RUNPOD_API_KEY", "from-env")
+    assert remote._api_key() == "from-env"
+    monkeypatch.delenv("RUNPOD_API_KEY")
+    (tmp_path / "Desktop").mkdir()
+    (tmp_path / "Desktop" / "runpod-key.txt").write_text("desktop\n")
+    assert remote._api_key() == "desktop"
+    (tmp_path / ".secrets" / "api-keys").mkdir(parents=True)
+    (tmp_path / ".secrets" / "api-keys" / "runpod-key.txt").write_text("secrets\n")
+    assert remote._api_key() == "secrets"                                         # before the old Desktop path
+    (tmp_path / "explicit.txt").write_text("explicit")
+    monkeypatch.setenv("DANCECAP_RUNPOD_KEY_FILE", str(tmp_path / "explicit.txt"))
+    assert remote._api_key() == "explicit"
+
+
+def test_rest_maps_the_retired_v1_base_and_passes_other_paths(monkeypatch):
+    fake = _live_rest(monkeypatch)
+    remote.rest("GET", "/pods/podv2example1", base=remote.REST_V1_RETIRED)
+    remote.rest("GET", "/catalog/gpus?include=AVAILABILITY&product=POD", base=remote.REST_V2)
+    assert [c[1] for c in fake.calls] == ["/pods/podv2example1", "/catalog/gpus?include=AVAILABILITY&product=POD"]
+    assert remote.REST == "https://api.runpod.io/v2"

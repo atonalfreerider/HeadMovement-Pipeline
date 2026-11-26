@@ -412,15 +412,18 @@ def stage_activity(take: str) -> dict[str, dict]:
 
 def key_present() -> bool:
     """Whether a Runpod API key is configured - WITHOUT reading it (the same sources as remote._api_key: the
-    RUNPOD_API_KEY variable or the key file). Only remote._ctl ever reads the key, into its child's environment."""
+    RUNPOD_API_KEY variable or remote.key_files()). Only remote ever reads the key, into an Authorization header."""
     import os
     if os.environ.get("RUNPOD_API_KEY"):
         return True
-    f = Path(os.environ.get("DANCECAP_RUNPOD_KEY_FILE", Path.home() / "Desktop" / "runpod-key.txt"))
-    try:
-        return f.is_file() and f.stat().st_size > 0
-    except OSError:
-        return False
+    from .. import remote
+    for f in remote.key_files():
+        try:
+            if f.is_file() and f.stat().st_size > 0:
+                return True
+        except OSError:
+            pass
+    return False
 
 
 class PodPoller:
