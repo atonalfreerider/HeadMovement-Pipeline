@@ -1,6 +1,6 @@
 # Human Motion Reconstruction (HMR) Benchmark & Substitute Registry
 
-**Last updated:** 2026-11-24 (live GitHub + Hugging Face audit + RTX 4090 Runpod GPU benchmark sweep [`$0.78` total]; builds on [BODY_TRACKING_RESEARCH_2026-11.md](BODY_TRACKING_RESEARCH_2026-11.md) and [MONO4D_NOVEL_VIEWS.md](MONO4D_NOVEL_VIEWS.md)).
+**Last updated:** 2026-11-25 (MoGe4D and AVM screened, not run: see §2b and §3e; previously 2026-11-24: live GitHub + Hugging Face audit + RTX 4090 Runpod GPU benchmark sweep [`$0.78` total]; builds on [BODY_TRACKING_RESEARCH_2026-11.md](BODY_TRACKING_RESEARCH_2026-11.md) and [MONO4D_NOVEL_VIEWS.md](MONO4D_NOVEL_VIEWS.md)).
 
 This document is the project's living benchmark scoreboard for **partner-dance 3D human motion reconstruction** (and the companion local CPU/NumPy performance benchmark). Every substitute or add-on candidate must be evaluated against the canonical protocol below so we never repeat rejected approaches and always compare apples-to-apples.
 
@@ -76,6 +76,7 @@ All numbers below were measured on our own takes (lead / follow). **Do not re-te
 | **GVHMR** (`john_lula`) | 2026-10 | — | — | — | — | — | — | — | **Not adopted as route**; useful stance cue |
 | **World Labs Atlas beta** (novel views) | 2026-10-19 | PCK@0.1 `0.19` | — | — | — | — | — | beta | **REJECTED for pose** (gate `0.80`); OK for single-frame focal/depth |
 | **NoPo4D** (4D novel views) | 2026-10-02 | — | — | — | — | — | — | local | **REJECTED** (duplicated dancers in quality gate) |
+| **MoGe4D** (ECCV 2026, [Zhangyr2022/MoGe4D](https://github.com/Zhangyr2022/MoGe4D), MIT; HF `Yanran21/MoGe4D`) | 2026-11-25 | — | — | — | — | — | — | not run (needs 80 GB GPU, Wan2.1-14B) | **REJECTED by design** (screened from code, not measured): single-IMAGE-to-4D generation. `scripts/inference/infer.py` reads only frame 0 of a video plus a text prompt and *generates* 49 frames of dense point trajectories (no SMPL/SMPL-X), so it never sees the real dance after frame 0 |
 | **NVIDIA Kimodo** (`SOMA-RP-v1.2`, 1 s gap) | 2026-10-19 | `43` follow vs `69–72` SLERP | — | — | — | — | — | `$0.67` | **Gap-fill only** (head error `58–67 mm` vs `22–26 mm` cubic without constraints) |
 
 ### 2c. Monocular Occlusion Stress Test (B1: `larissa_kadu_38` phone 06, `44–48 s` hidden follower spin)
@@ -162,6 +163,7 @@ Verified against live GitHub and Hugging Face APIs on **2026-11-24**. Projects m
 - **SocialMirror** (arXiv 2604.13581) — VLM-guided occluded body infill; no public repo verified.
 - **Dense4D** (arXiv 2610.22325) — template-free clothed body + hair 4D correspondence; no code released yet.
 - **Kineo** (arXiv 2510.24464) — calibration-free sparse-camera metric mocap with Brown-Conrady distortion; project page exists (`liris-xr.github.io/kineo`), public pipeline repo still pending.
+- **AVM — Autoregressive View Model** (Meta + Oxford, arXiv [2611.23417](https://arxiv.org/abs/2611.23417), v2 2026-11-20; [project page](https://autoregressive-view-model.github.io/main.html)) — 14B video-diffusion transformer. It takes posed images or video (metric camera poses needed for the context and target views) and outputs novel-view video only: no depth, points or body model. Checked 2026-11-25: no code, weights or licence on the page, the paper, GitHub or Hugging Face, so it was not run. The only possible role is a novel-view generator feeding multi-view MAMMA, the same route that failed with NoPo4D and Atlas (§2b), and it has no human or dance evaluation. Re-screen when weights ship.
 
 ---
 
