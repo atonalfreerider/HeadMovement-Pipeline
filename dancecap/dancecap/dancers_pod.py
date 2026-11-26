@@ -200,7 +200,12 @@ def main(argv=None):
     p.add_argument("--workers", type=int, default=5)
     p.add_argument("--timeout-min", type=float, default=65)
     p.add_argument("--max-minutes", type=float, default=75)
+    p.add_argument("--sam-backend", choices=["sam21", "sam31"],
+                   help="SAM backend for the workers (inherited through DANCECAP_SAM_BACKEND; default sam21)")
     a = p.parse_args(argv)
+    if a.sam_backend:
+        from .dancers_sam import backend_name
+        os.environ["DANCECAP_SAM_BACKEND"] = backend_name(a.sam_backend)
     if a.action == "one":
         one(a.take, a.cam)
     elif a.action == "run":

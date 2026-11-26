@@ -166,6 +166,11 @@ def cmd_dancers(a):
     from .dancers import run, run_labels
     take = Take.load(a.take)
     cams = _cams(take, a.cams)
+    if a.sam_backend:
+        import os
+
+        from .dancers_sam import backend_name
+        os.environ["DANCECAP_SAM_BACKEND"] = backend_name(a.sam_backend)
     if a.relabel:
         run_labels(take, cams)
     rep = run(take, cams, reuse_sam=a.reuse_sam)
@@ -525,6 +530,8 @@ def main(argv=None):
     sp.add_argument("--relabel", action="store_true", help="recompute labels.json first (overrides still apply)")
     sp.add_argument("--reuse-sam", action="store_true",
                     help="reuse dancers/cache/<cam>_sam.npz when the label is unchanged (redo identity/post/QA only)")
+    sp.add_argument("--sam-backend", choices=["sam21", "sam31"],
+                    help="SAM backend (default: $DANCECAP_SAM_BACKEND, else sam21; sam31 needs an Ampere+ GPU and the SAM pod venv)")
     sp.set_defaults(fn=cmd_dancers)
     sp = sub.add_parser("synthetic", help="synthetic two-dancer SMPL-X take with ground truth (work/synthetic)")
     sp.set_defaults(fn=lambda a: __import__("dancecap.synthetic", fromlist=["main"]).main())

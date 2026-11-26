@@ -1,4 +1,10 @@
-"""SAM 2.1 video propagation of the two dancers on the 11 GB Turing card.
+"""SAM video propagation of the two dancers: SAM 2.1 (default, the 11 GB Turing card) or SAM 3.1 (dancers_sam31, pods).
+
+Backends (BACKENDS): "sam21" = SAM 2.1-L below, the default and the fallback; "sam31" = SAM 3.1 Object Multiplex
+(dancers_sam31.py: Ampere+ only, the pod venv of remote/sam_env). Chosen by build_predictor(backend=...), else the
+DANCECAP_SAM_BACKEND environment variable (`python -m dancecap dancers --sam-backend sam31` sets it); propagate() dispatches
+on the predictor it is given, so callers (dancers.run_camera, front_pod, people_mono) are unchanged. Both return the same
+dict (probs at the working resolution, anchors, timing); the SAM 3.1 one adds backend = "sam31".
 
 Deviations from the stock SAM2VideoPredictor, all to fit the GPU policy (CONTRACTS.md):
   * fp16 autocast via gpu.amp_dtype() (stock demos use bf16, emulated ~18x slower on sm_75); the
@@ -31,6 +37,8 @@ from . import progress as _progress  # dancecap.progress/1 (stdlib; no-op unless
 from .take import WORKSPACE
 
 CHECKPOINT = WORKSPACE / "mamma" / "data" / "weights" / "sam2" / "sam2.1_hiera_large.pt"
+BACKENDS = ("sam21", "sam31")
+DEFAULT_BACKEND = "sam21"   # SAM 2.1 until the owner decides (docs: work/larissa_kadu_38/sam31_parity/sheet.md)
 CONFIG = "configs/sam2.1/sam2.1_hiera_l.yaml"
 MAX_WORK_EDGE = 1280
 OBJ_IDS = (1, 2)  # 1 = lead, 2 = follow
@@ -132,13 +140,38 @@ def build_with_overrides(build: Callable[..., object], log: Callable[[str], None
     raise RuntimeError(f"SAM 2 predictor could not be built with the required override(s) {req}: {errors}")
 
 
-def build_predictor(device: str = "cuda"):
+def backend_name(backend: str | None = None) -> str:
+    """The SAM backend to use: the argument, else DANCECAP_SAM_BACKEND, else DEFAULT_BACKEND (sam21)."""
+    import os
+    b = (backend or os.environ.get("DANCECAP_SAM_BACKEND") or DEFAULT_BACKEND).strip().lower().replace(".", "")
+    if b not in BACKENDS:
+        raise ValueError(f"unknown SAM backend {b!r}: one of {BACKENDS}")
+    return b
+
+
+def predictor_backend(predictor) -> str:
+    """Which backend built this predictor (a SAM2VideoPredictor carries no marker: sam21)."""
+    return getattr(predictor, "dancecap_backend", "sam21")
+
+
+def checkpoint() -> Path:
+    """SAM 2.1-L checkpoint: DANCECAP_SAM2_CKPT (a pod's farm-volume copy) when it exists, else CHECKPOINT."""
+    import os
+    p = os.environ.get("DANCECAP_SAM2_CKPT")
+    return Path(p) if p and Path(p).is_file() else CHECKPOINT
+
+
+def build_predictor(device: str = "cuda", backend: str | None = None):
+    if backend_name(backend) == "sam31":
+        from .dancers_sam31 import build_predictor as build31
+        return build31(device)
     import sam2.sam2_video_predictor as svp
     from sam2.build_sam import build_sam2_video_predictor
     _fp16_storage(svp)
     if not hasattr(svp.SAM2VideoPredictor, "_clear_obj_non_cond_mem_around_input"):
         svp.SAM2VideoPredictor._clear_obj_non_cond_mem_around_input = _clear_obj_non_cond_mem_around_input
-    return build_with_overrides(lambda **kw: build_sam2_video_predictor(CONFIG, str(CHECKPOINT), device=device, **kw))
+    ck = checkpoint()
+    return build_with_overrides(lambda **kw: build_sam2_video_predictor(CONFIG, str(ck), device=device, **kw))
 
 
 def init_state(predictor, files: list[Path], work_wh: tuple[int, int]) -> dict:
@@ -176,9 +209,15 @@ def _scale_box(box: np.ndarray, s: float) -> np.ndarray:
 
 def propagate(predictor, files: list[Path], native_wh: tuple[int, int], anchor: int, anchor_boxes: Boxes,
               check: Callable[[int, np.ndarray], Boxes | None] | None = None, min_gap: int = 8,
-              log: Callable[[str], None] = print) -> dict:
+              log: Callable[[str], None] = print, anchor_masks: dict[int, np.ndarray] | None = None) -> dict:
     """Track OBJ_IDS through all frames. Returns probs (F, 2, h, w) uint8 (sigmoid*255 at working res),
-    score (F, 2) object-presence logits, anchors {frame: boxes} actually used, timing."""
+    score (F, 2) object-presence logits, anchors {frame: boxes} actually used, timing. A SAM 3.1 predictor
+    (build_predictor(backend="sam31")) runs dancers_sam31.propagate with the same arguments and result.
+    anchor_masks {obj: bool (H, W) native}: MASK prompts on the anchor frame instead of anchor_boxes (E5: every arm starts
+    from the same start-frame masks); re-anchors stay boxes."""
+    if predictor_backend(predictor) == "sam31":
+        return predictor.propagate(files, native_wh, anchor, anchor_boxes, check=check, min_gap=min_gap, log=log,
+                                   anchor_masks=anchor_masks)
     import torch
 
     from . import gpu
@@ -201,7 +240,12 @@ def propagate(predictor, files: list[Path], native_wh: tuple[int, int], anchor: 
             for oid, b in boxes.items():
                 predictor.add_new_points_or_box(state, frame_idx=frame, obj_id=oid, box=_scale_box(b, s))
 
-        prompt(anchor, anchor_boxes)
+        if anchor_masks:
+            anchors[anchor] = {k: np.asarray(v, float) for k, v in anchor_boxes.items()}
+            for oid, m in anchor_masks.items():
+                predictor.add_new_mask(state, frame_idx=anchor, obj_id=oid, mask=torch.from_numpy(np.asarray(m, bool)))
+        else:
+            prompt(anchor, anchor_boxes)
         for reverse in (False, True):
             start = anchor
             while True:
@@ -228,4 +272,4 @@ def propagate(predictor, files: list[Path], native_wh: tuple[int, int], anchor: 
                     break
     dt = time.time() - t0
     return {"probs": probs, "done": done, "anchors": anchors, "seconds": dt, "frame_evals": n_inf,
-            "work_wh": work_wh}
+            "work_wh": work_wh, "backend": "sam21"}

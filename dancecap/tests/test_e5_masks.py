@@ -126,3 +126,82 @@ def test_box_iou_and_grid():
     big[100:900, 200:500] = True
     g = E.to_grid(big)
     assert g.shape == (E.SCORE_WH[1], E.SCORE_WH[0]) and abs(g.sum() - big.sum() / 4) < 0.02 * big.sum() / 4
+
+
+def test_parse_windows():
+    w = E.parse_windows("w112=112.7:117.7, w160=160.7:165.1")
+    assert w == {"w112": (112.7, 117.7), "w160": (160.7, 165.1)}
+    for bad in ("w1=5:4", "w1=1:2,w1=3:4", "w1", ""):
+        try:
+            E.parse_windows(bad)
+        except ValueError:
+            continue
+        raise AssertionError(bad)
+
+
+def test_presets_cover_both_takes():
+    assert E.PRESETS["larissa_kadu_38"]["windows"] == E.WINDOWS and E.PRESETS["larissa_kadu_38"]["cam"] == E.CAM
+    ll = E.PRESETS["lucas_luiza"]
+    assert ll["cam"] == "01" and ll["windows"] == {"w112": (112.7, 117.7), "w160": (160.7, 165.1)}
+
+
+def test_match_times():
+    src = np.array([10.0, 10.0345, 10.069, 10.1035])
+    got = E.match_times(src, np.array([10.0345, 10.0, 10.1036, 10.05, 9.0]))
+    assert got.tolist() == [1, 0, 3, -1, -1]
+    # unsorted source rows keep their own indices
+    assert E.match_times(src[::-1], np.array([10.0]))[0] == 3
+    assert E.match_times(np.array([]), np.array([1.0]))[0] == -1
+
+
+def test_score_grid_and_custom_wh():
+    assert E.score_grid(1080, 1920) == E.SCORE_WH
+    assert E.score_grid(720, 1280) == (360, 640)
+    m = np.zeros((1280, 720), bool)
+    m[100:500, 100:300] = True
+    g = E.to_grid(m, (360, 640))
+    assert g.shape == (640, 360) and abs(g.sum() - m.sum() / 4) < 0.02 * m.sum() / 4
+
+
+def test_box_helpers():
+    assert E.xyxy_iou((0, 0, 10, 10), (0, 0, 10, 10)) == 1.0
+    assert abs(E.xyxy_iou((0, 0, 10, 10), (5, 0, 15, 10)) - 50 / 150) < 1e-9
+    assert E.box_gap_px((0, 0, 10, 10), (13, 14, 20, 20)) == 5.0
+    assert E.box_gap_px((0, 0, 10, 10), (5, 5, 20, 20)) == 0.0
+
+
+def test_fit_paths():
+    assert E.fit_key("smplx") == "smplx"
+    assert E.fit_key("lucas_luiza_ll3g2760/smplx_rf2_noslip") == "lucas_luiza_ll3g2760__smplx_rf2_noslip"
+    assert E.fit_path("t", "smplx") == E.work("t") / "smplx"
+    assert E.fit_path("t", "other/smplx_rf2_noslip") == E.PACKAGE_ROOT / "work" / "other" / "smplx_rf2_noslip"
+
+
+def test_reanchor_arms_and_baselines():
+    assert set(E.REANCHOR_ARMS) <= set(E.ARMS) and set(E.SAM31_ARMS) <= set(E.ARMS)
+    assert "sam21r" in E.SAM21_BASELINES and not set(E.SAM31_ARMS) & set(E.SAM21_BASELINES)
+    assert all(a in E.ARM_LABEL for a in E.ARMS)
+
+
+def test_reanchor_candidates_from_teachers(tmp_path, monkeypatch):
+    """clean = both present, pair IoU < clean_iou, off the bottom edge; lost = pair IoU < evidence_iou (edge allowed); the
+    start frame and frames without both teacher rows are never candidates."""
+    t = np.arange(6) * 0.1
+    box = np.full((6, 2, 4), np.nan, np.float32)
+    row = np.full((6, 2), -1, np.int16)
+    apart = [[0, 0, 100, 500], [300, 0, 400, 500]]
+    near = [[0, 0, 100, 500], [60, 0, 160, 500]]          # IoU 40 / 160 = 0.25
+    edge = [[0, 0, 100, 1000], [300, 0, 400, 1000]]        # y2 = h: at the bottom
+    for i, b in ((0, apart), (1, apart), (2, near), (3, edge), (5, [[0, 0, 100, 100], [0, 0, 100, 100]])):
+        box[i], row[i] = b, [0, 1]
+    p = tmp_path / "teachers_01.npz"
+    np.savez(p, t=t, box=box, row=row)
+    plan = {"take": "x", "cam": "01", "sources": {"teachers": str(p)}, "windows": {"w": {"start": 0, "end": 5}}}
+    monkeypatch.setattr(E, "teachers_path", lambda plan: p)
+    monkeypatch.setattr(E, "plan_frames", lambda plan: ([f"{i}.jpg" for i in range(6)], t, t))
+    monkeypatch.setattr(E, "frames_size", lambda take, cam: (720, 1000))
+    monkeypatch.setattr(E, "PACKAGE_ROOT", tmp_path)
+    c = E.reanchor_candidates(plan, "w", {"clean_iou": 0.1, "evidence_iou": 0.3, "reanchor_lost": True})
+    assert sorted(c["role_dets"]) == [1]
+    assert sorted(c["lost_dets"]) == [2, 3]
+    assert c["role_dets"][1]["lead"] == [0, 0, 100, 500]

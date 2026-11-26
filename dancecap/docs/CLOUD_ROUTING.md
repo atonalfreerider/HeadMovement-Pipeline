@@ -1,0 +1,63 @@
+# Cloud routing: Runpod + Google Colab (AI Pro)
+
+`dancecap/cloud/` prices every job at every place it can run, picks the cheapest feasible one by default, and explains
+the choice. Providers: `runpod` (remote.pod_session + the hm-farm network volume) and `colab` (the owner's Google AI Pro
+compute units). Nothing in `python -m dancecap.cloud status|plan` starts a pod or a VM.
+
+```
+python -m dancecap.cloud status                    # what is available (Colab signed in? balance? Drive cache?)
+python -m dancecap.cloud plan e5-sam31             # ranked offers + the default
+python -m dancecap.cloud plan e5-sam31 --provider runpod --gpu "NVIDIA GeForce RTX 4090"
+python -m dancecap.cloud plan --minutes 90 --vram 20 --cc 8.0 --time-value 5
+DANCECAP_CLOUD_PROVIDER=runpod ...                 # override for any driver that routes through router.session
+```
+
+## How a job is priced
+
+* **Runpod**: live $/h and stock from the v2 GPU catalog, per GPU x {COMMUNITY, SECURE, EU-RO-1 SECURE+VOL}. The volume
+  route needs stock in the volume's data center (EU-RO-1, Secure Cloud only); with a warm cache its setup is
+  `setup_min_warm` instead of `setup_min_cold`. Minutes = boot + setup + compute / speed factor + transfer.
+* **Colab**: compute units are prepaid by the subscription, so the marginal cost is $0 (`colab.unit_value_usd`) while the
+  balance minus a 10-unit reserve covers the estimate (units = units/h x minutes). Infeasible when: no transport attached,
+  balance too low, > 12 h, VRAM / compute capability out of range (T4 is Turing: never for SAM 3.1), or a premium GPU
+  (H100, G4) that AI Pro does not include. A failed GPU assignment falls through to the next offer.
+* Rank = $ (+ `time_value_usd_per_hr` x hours, default 0 = pure cost), then minutes. A feasible Colab offer therefore wins;
+  set a time value if a 3x slower L4 should lose to a $0.34/h 4090.
+
+## Persistent volumes (owner rule 2026-11-26)
+
+One cache layout (`cache/env/*.tar`, `cache/weights/...`, `cache/code/...`) on two backends, used through
+`remote/cloud/cache.sh` (`hm_cache_get` / `hm_cache_put` / `hm_cache_has`):
+
+| provider | backend | VM path |
+|---|---|---|
+| Runpod | network volume hm-farm (8ncxy247rb, EU-RO-1) at /hmvol | `/hmvol/hm/cache` (`HM_CACHE_MODE=dir`) |
+| Colab CLI | Google Drive folder `hm-farm/` via rclone (no per-VM consent click) | `hmdrive:hm-farm/cache` (`HM_CACHE_MODE=rclone`) |
+| Colab runner | the same Drive folder, mounted by the notebook | `/content/drive/MyDrive/hm-farm/cache` (`dir`) |
+
+A job's install script restores its venv tar and checkpoints from the cache and pushes them back after a cold build.
+`work/cloud/cache_index.json` tells the router which keys each backend holds (`cache-refresh` lists Drive).
+
+## Colab transports
+
+1. **cli** (preferred, headless after one sign-in): the official Google Colab CLI (`colab new --gpu L4|A100 [--high-mem]`,
+   `colab ssh -- CMD`, `colab upload/download`, `colab usage`, `colab stop`). Every session records units before/after in
+   `work/cloud/colab_ledger.json` and the measured units/h in `work/cloud/colab_rates.json`.
+2. **queue** (fallback): `remote/colab/runner.ipynb`, opened by the owner in a browser tab. It mounts Drive, heartbeats,
+   runs job specs from `hm-farm/colab/queue/`, writes `done/<id>.json`, and releases the GPU after 10 idle minutes.
+   Colab counts as available only while the heartbeat is < 3 min old.
+
+## One-time owner steps
+
+1. `uv tool install google-colab-cli` (Python >= 3.12), then `colab whoami` and finish the copy-paste OAuth sign-in
+   with the Google account that holds AI Pro. Check with `colab usage` (should show ~200 units).
+2. `sudo apt install rclone` (or rclone.org), `rclone config` -> new remote **hmdrive**, type `drive`, scope `drive`
+   (browser sign-in once). Optional: own OAuth client id for higher Drive quotas.
+3. (queue fallback only) open `remote/colab/runner.ipynb` in Colab, add `HF_TOKEN` in the Secrets panel, Run all.
+
+Sources (checked 2026-11-26): AI Pro = 200 units/month (one.google.com/about/google-ai-plans); Colab in AI plans,
+background execution + premium GPUs for Ultra (developers.googleblog.com/colab-is-now-part-of-your-google-ai-plan,
+2026-09-22); Colab CLI (github.com/googlecolab/google-colab-cli, developers.googleblog.com/en/introducing-the-google-colab-cli,
+2026-06-05); unit rates T4 1.19 / L4 1.71 / A100-40 5.40 / A100-80 7.52 / G4 8.71 per h
+(mccormickml.com/2024/04/23/colab-gpus-features-and-pricing, 2026-03-10); runtime limits and disallowed uses
+(research.google.com/colaboratory/faq.html).

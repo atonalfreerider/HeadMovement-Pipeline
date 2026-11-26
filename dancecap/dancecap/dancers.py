@@ -531,15 +531,19 @@ def save_sam_cache(path: Path, key: np.ndarray, res: dict) -> None:
     anchors = np.array([[k, *v.get(1, nan), *v.get(2, nan)] for k, v in sorted(res["anchors"].items())], float)
     np.savez_compressed(path, key=key, probs=res["probs"], anchors=anchors, seconds=res["seconds"],
                         frame_evals=res["frame_evals"], work_wh=np.array(res["work_wh"]),
-                        check_stats=json.dumps(res.get("check_stats", {})), lost_frames=np.array(res.get("lost_frames", []), np.int64))
+                        check_stats=json.dumps(res.get("check_stats", {})), lost_frames=np.array(res.get("lost_frames", []), np.int64),
+                        backend=str(res.get("backend", "sam21")))
 
 
-def sam_cache_valid(path: Path, key: np.ndarray) -> bool:
-    """True when dancers/cache/<cam>_sam.npz exists and was made for this label (reads only the key)."""
+def sam_cache_valid(path: Path, key: np.ndarray, backend: str | None = None) -> bool:
+    """True when dancers/cache/<cam>_sam.npz exists and was made for this label (reads only the key) and, when `backend`
+    is given, by that SAM backend (a cache without the field was made by sam21)."""
     if not path.exists():
         return False
     with np.load(path) as d:
         k = d["key"]
+        if backend is not None and (str(d["backend"]) if "backend" in d.files else "sam21") != backend:
+            return False
         return k.shape == key.shape and bool(np.allclose(k, key))
 
 
@@ -548,15 +552,16 @@ def sam_cache_key(label: dict, reanchor_lost: bool = False) -> np.ndarray:
     return np.array([int(label["frame"]), *label["lead_box"], *label["follow_box"], *((1.0,) if reanchor_lost else ())], float)
 
 
-def load_sam_cache(path: Path, key: np.ndarray) -> dict | None:
-    if not sam_cache_valid(path, key):
+def load_sam_cache(path: Path, key: np.ndarray, backend: str | None = None) -> dict | None:
+    if not sam_cache_valid(path, key, backend):
         return None
     d = np.load(path)
     anchors = {int(r[0]): {o: b for o, b in ((1, r[1:5]), (2, r[5:9])) if np.isfinite(b).all()} for r in d["anchors"]}
     return {"probs": d["probs"], "anchors": anchors, "seconds": float(d["seconds"]),
             "frame_evals": int(d["frame_evals"]), "work_wh": tuple(int(v) for v in d["work_wh"]),
             "check_stats": json.loads(str(d["check_stats"])),
-            "lost_frames": [int(x) for x in d["lost_frames"]] if "lost_frames" in d.files else []}
+            "lost_frames": [int(x) for x in d["lost_frames"]] if "lost_frames" in d.files else [],
+            "backend": str(d["backend"]) if "backend" in d.files else "sam21"}
 
 
 def match_kpts(cam: Cam, i: int, box: np.ndarray | None, mask: np.ndarray | None = None,
@@ -844,7 +849,7 @@ def run_camera(cam: Cam, label: dict, predictor, cfg: DancersConfig, log=print, 
     """Steps 3-5 for one camera. `predictor` is a SAM2 video predictor, a zero-argument callable returning
     one (built lazily, only when the cache misses), or None (cache required)."""
     from .dancers_qa import contact_sheet, crop_tile, overlay, write_video
-    from .dancers_sam import propagate, work_size
+    from .dancers_sam import backend_name, predictor_backend, propagate, work_size
     out = cam.work / "dancers" / cam.id
     for sub in ("masks", "body", "hair"):
         d = out / sub
@@ -866,10 +871,12 @@ def run_camera(cam: Cam, label: dict, predictor, cfg: DancersConfig, log=print, 
     check = make_check((w, h), ww, role_dets, cfg, lost_dets)
     cache = cam.work / "dancers" / "cache" / f"{cam.id}_sam.npz"
     key = sam_cache_key(label, cfg.reanchor_lost)
-    res = load_sam_cache(cache, key) if reuse_sam else None
+    built = predictor is not None and (not callable(predictor) or hasattr(predictor, "propagate_in_video"))
+    backend = predictor_backend(predictor) if built else backend_name()   # a lazy builder: the configured backend
+    res = load_sam_cache(cache, key, backend) if reuse_sam else None
     if res is None:
         if predictor is None:
-            raise RuntimeError(f"cam {cam.id}: no reusable SAM cache for this label")
+            raise RuntimeError(f"cam {cam.id}: no reusable {backend} SAM cache for this label")
         if callable(predictor) and not hasattr(predictor, "propagate_in_video"):
             predictor = predictor()
         res = propagate(predictor, files, (w, h), a, {1: np.array(label["lead_box"]), 2: np.array(label["follow_box"])},
@@ -984,7 +991,7 @@ def run_camera(cam: Cam, label: dict, predictor, cfg: DancersConfig, log=print, 
                 [cv2.IMWRITE_JPEG_QUALITY, 85])
     tight_ok = np.array([t["ok"] for t in tight])
     total = time.time() - t_start
-    rep = {"frames": f, "work_wh": list(ww), "anchor": a, "anchors": anchors, "lost_reprompts": sorted(lost_frames),
+    rep = {"frames": f, "sam_backend": res.get("backend", "sam21"), "work_wh": list(ww), "anchor": a, "anchors": anchors, "lost_reprompts": sorted(lost_frames),
            "sam_seconds": round(t_sam, 1), "sam_s_per_frame": round(t_sam / f, 3),
            "frame_evals": res["frame_evals"], "total_seconds": round(total, 1),
            "total_s_per_frame": round(total / f, 3), "embrace_frames": int(ide["embrace"].sum()),
