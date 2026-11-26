@@ -592,6 +592,7 @@ export default {
       const shown = active.length ? active.slice(0, 4) : (a.analyses || []).slice(0, 3);
       const live = a.sessions_live || [];
       const recent = a.sessions_recent || [];
+      const lj = a.local_jobs || {}, ljRun = lj.running || [], ljRecent = lj.recent || [];
       const nOk = recent.filter((c) => c.state === "ok").length, nBad = recent.filter((c) => ["failed", "orphaned"].includes(c.state)).length;
       replace(actEl,
         h("div", { class: "fm-card-head" }, h("h3", null, "Analyses and pod sessions"),
@@ -603,8 +604,12 @@ export default {
         (a.alerts || []).length ? h("div", { class: "ac-alerts" }, alertBar(a.alerts, { max: 4 })) : null,
         shown.length ? [!active.length ? h("div", { class: "ac-sub" }, "Nothing running: the most recently finished analyses") : null, shown.map((x) => analysisRow(x, now))] : null,
         live.length ? h("div", { class: "ac-live" }, h("div", { class: "ac-sub" }, `Pod sessions running now (${live.length})`), live.map((c) => sessionRow(c))) : null,
-        !active.length && !live.length ? h("p", { class: "muted small ac-idle" }, "Nothing is running now. Start an analysis with ",
+        ljRun.length ? h("div", { class: "ac-live" }, h("div", { class: "ac-sub" }, `Local jobs running now (${ljRun.length})`), ljRun.map((j) => localJobRow(j, now))) : null,
+        !active.length && !live.length && !ljRun.length ? h("p", { class: "muted small ac-idle" }, "Nothing is running now. Start an analysis with ",
           h("code", null, "python -m dancecap.pipeline analyze <folder|video>"), "; every pod session and farm run also shows here.") : null,
+        ljRecent.length ? h("details", { class: "ac-recent" },
+          h("summary", { class: "small" }, `Recent local jobs (24 h): ${ljRecent.length}`),
+          ljRecent.map((j) => localJobRow(j, now))) : null,
         recent.length ? h("details", { class: "ac-recent", open: S.recentOpen || null, ontoggle: (e) => { S.recentOpen = e.target.open; } },
           h("summary", { class: "small" }, `Recent pod sessions (24 h): ${recent.length} — ${nOk} ok, ${nBad} failed or orphaned, ${recent.length - nOk - nBad} other`),
           h("table", { class: "fm-tbl" }, h("thead", null, h("tr", null, ["session", "state", "jobs", "GPU", "upload", "cost", "problem"].map((x) => h("th", null, x)))),
@@ -618,6 +623,22 @@ export default {
               h("td", { class: "num" }, c.cost_usd != null ? fmtUSD(c.cost_usd) : "–"),
               h("td", { class: "small crit-text am-wrap" }, c.no_pod && c.error ? c.error.slice(0, 200)
                 : c.jobs_bad && Object.keys(c.jobs_bad).length ? Object.entries(c.jobs_bad).map(([k, v]) => `${k}: ${v}`).join("; ").slice(0, 160) : (c.error || "").slice(0, 160))))))) : null);
+    }
+
+    function localJobRow(j, now) {
+      const st = j.state, pct = j.total ? Math.round(100 * (j.done || 0) / j.total) : null;
+      return h("div", { class: "ac-row" },
+        h("div", { class: "ac-row-top" },
+          h("strong", { class: "ac-take" }, j.label),
+          j.take ? pill(j.take, "neutral") : null,
+          pill(st, { running: "info", ok: "good", ended: "good", failed: "crit", lost: "warn" }[st] || "neutral"),
+          pct != null ? h("span", { class: "small" }, `${j.done || 0}/${j.total}${j.unit ? " " + j.unit : ""} (${pct}%)`) : null,
+          j.phase ? h("span", { class: "small" }, j.phase) : null,
+          h("span", { class: "spacer" }),
+          h("span", { class: "small" }, st === "running" ? `running ${fmtDur(j.elapsed_s)}${j.eta_s ? ` · ETA ${fmtDur(j.eta_s)}` : ""}`
+            : `${st} ${j.ended ? fmtAgo(j.ended, now) : ""} · took ${fmtDur(j.elapsed_s)}`),
+          h("span", { class: "small muted mono", title: j.log || "" }, `pid ${j.pid}`)),
+        j.last_line ? h("div", { class: "small mono muted am-wrap" }, j.last_line.slice(0, 220)) : null);
     }
 
     function analysisRow(x, now) {

@@ -12,7 +12,7 @@ import re
 import time
 from pathlib import Path
 
-from . import analyze, estimate, paths, runpod_view
+from . import analyze, estimate, local_jobs, paths, runpod_view
 from .util import SID_RE, mtime, read_json, redact
 
 RECENT_S = 24 * 3600
@@ -559,7 +559,14 @@ def bundle(rp: dict | None = None, now: float | None = None) -> dict:
             "budget": {**{k: bud.get(k) for k in ("cap", "spent", "remaining", "level", "messages", "open_pods",
                                                   "projected", "running", "source")}, **ledger_vs_runpod(bud, rp)},
             "cap_source": _cap_source(), "balance": acct.get("balance_usd"), "spend_per_hr": acct.get("spend_per_hr_usd"),
-            "snapshots": snapshot_runs(8)}
+            "snapshots": snapshot_runs(8), "local_jobs": _local_jobs(now)}
+
+
+def _local_jobs(now: float) -> dict:
+    try:
+        return local_jobs.listing(now)
+    except Exception as e:  # noqa: BLE001 - never hides the rest of the bundle
+        return {"running": [], "recent": [], "error": str(e)[:200]}
 
 
 def _cap_source() -> str | None:
