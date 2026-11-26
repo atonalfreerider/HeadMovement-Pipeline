@@ -1,6 +1,6 @@
 # Human Motion Reconstruction (HMR) Benchmark & Substitute Registry
 
-**Last updated:** 2026-11-25 (MoGe4D and AVM screened, not run: see §2b and §3e; previously 2026-11-24: live GitHub + Hugging Face audit + RTX 4090 Runpod GPU benchmark sweep [`$0.78` total]; builds on [BODY_TRACKING_RESEARCH_2026-11.md](BODY_TRACKING_RESEARCH_2026-11.md) and [MONO4D_NOVEL_VIEWS.md](MONO4D_NOVEL_VIEWS.md)).
+**Last updated:** 2026-11-26 (E5 SAM 3.1 vs SAM 2.1 masks on phone 06, §2d; 2026-11-25: MoGe4D and AVM screened, not run: see §2b and §3e; previously 2026-11-24: live GitHub + Hugging Face audit + RTX 4090 Runpod GPU benchmark sweep [`$0.78` total]; builds on [BODY_TRACKING_RESEARCH_2026-11.md](BODY_TRACKING_RESEARCH_2026-11.md) and [MONO4D_NOVEL_VIEWS.md](MONO4D_NOVEL_VIEWS.md)).
 
 This document is the project's living benchmark scoreboard for **partner-dance 3D human motion reconstruction** (and the companion local CPU/NumPy performance benchmark). Every substitute or add-on candidate must be evaluated against the canonical protocol below so we never repeat rejected approaches and always compare apples-to-apples.
 
@@ -96,6 +96,20 @@ Measured on the exact 120 frames of `44–48 s` (phone `06`, reference clock), p
 - **ExMR foot-contact head (`static_conf_logits`) vs 8-phone reference stance:** `70–88%` per-foot accuracy across lead & follow on both `58–62 s` (`0.70/0.88` lead, `0.78/0.72` follow) and `44–48 s` (`0.80/0.83` lead, `0.70/0.72` follow) — well-calibrated stance duty cycle (`0.35–0.60` vs ref `0.37–0.58`), making it a strong drop-in stance cue for monocular `pose_refine`.
 - **FlowHMR (`flowhmr_latest`, Apache-2.0):** Deferred in this sweep because V2M inference requires AMASS `smplh_amass_neutral` (`assets/body_models/smplh/neutral/model.npz`), which is not on disk locally (only `SMPLH_male.pkl` / `SMPLH_female.pkl` are present).
 
+### 2d. E5 Masks in the Embrace (`larissa_kadu_38` phone 06, 2026-11-26)
+
+Every arm starts from the same production masks on the same clean frame before each window (38.35 s and 55.78 s) and propagates forward. The reference is each dancer's visible silhouette rendered from the 8-phone `smplx` fit and z-buffered over both bodies. Production masks score a median IoU of `0.738` against it on clearly separated frames. That is the ceiling, because SMPL-X has no hair or loose clothing, and a ±1-frame shift lowers it, so clock and projection are right. Scored frames: 40–50 s (300) and 56–64 s (235).
+
+| Arm | Median IoU, visible (pooled / 40–50 / 56–64) | Follow IoU (40–50 / 56–64) | Swaps | Drops | Speed | Verdict |
+|---|---:|---:|---:|---:|---:|---|
+| **A0 production** (SAM 2.1-L, re-anchored) | `0.724 / 0.762 / 0.710` | `0.498 / 0.669` | 0 | 0 | — | Reference arm |
+| **A1 stock SAM 2.1-L, forward only** | `0.728 / 0.761 / 0.710` | `0.499 / 0.665` | 0 | 0 | 0.19 s/f (local 2080 Ti) | Equal to A0 (A0 vs A1 per-frame IoU 0.97–0.99) |
+| **A2 SAM 3.1 Object Multiplex** (`facebook/sam3.1`, sam3 `7f473cf`, mask prompts on the tracker, forward only) | `0.724 / 0.757 / 0.707` | `0.505 / 0.668` | 0 | 0 | 0.15 s/f (RTX 4090) | **TIE — not adopted.** Worst hidden-follower frames are slightly better (IoU 0.24 vs 0.19) |
+
+- **Phone 06 cannot test E5's pass rule** (swaps + drops −50 %): no arm swaps or drops a dancer here, so there is nothing to cut. The drops that motivated E5 are on the `lucas_luiza` Steadicam footage (camera 01, 112.7–117.7 s and 160.7–165.1 s), which is on the owner's other laptop. Re-run A1/A2 there before deciding.
+- Pod cost: `$0.15` in total (one failed start at `$0.06`: sam3's `pkg_resources` BPE lookup returns None on the pod, so `sam31_pod.py` now passes `bpe_path`). Code: `dancecap/e5_masks.py`, `dancecap/remote/cand_e5/`. Outputs: `work/larissa_kadu_38/e5/` (git-ignored).
+- d4sm was not run.
+
 *(Appearance/hair tested separately: **LHM++** adopted — 12.6 dB PSNR vs 11.2 dB mesh bake; **DiffLocks** rejected — length ~half of real hair.)*
 
 ---
@@ -172,5 +186,5 @@ Verified against live GitHub and Hugging Face APIs on **2026-11-24**. Projects m
 1. **Test `ExMR` (`balanced`) as the drop-in prior for `MAMMA_MONO` (E3) and 2-phone MAMMA (E4):** ExMR already beats standalone SAM 3D Body on hidden-43-frame PA22 (`74.4` vs `80.1 mm`, p90 `87.1` vs `145.4 mm`), follow pelvis (`44.5 / 58.2` vs `93.4 / 225.0 mm`), couple vector (`128.2` vs `283.9 mm`), and raw jitter (`5.1–7.9` vs `14–40`), outputs direct SMPL-X (eliminating the slow MHR→SMPL-X Adam fit), and provides a `70–88%`-accurate foot-contact head (`static_conf_logits`).
 2. **Test `CISyn-HMR` (`true K`) as a lightweight multi-person relative-depth / pelvis-order initializer:** Its full-frame couple vector (`92.2 mm` on `58–62 s`) and pelvis (`41.6 / 70.5 mm`) outperform single-crop priors without requiring masks or boxes (`17 FPS`).
 3. **Evaluate `surtantheta/UniCon3R` (Apache-2.0, contact-aware 4D) & `flowhmr/flowhmr` (once `smplh_amass_neutral` is placed on `hm-farm`)** on B1 foot-grounding & stance contact.
-4. **Run E5 (masks in embrace)** comparing **d4sm** and **SAM 3.1** (`facebookresearch/sam3`, Nov 17 update) on `larissa_kadu_38` phone 06 + `lucas_luiza` Steadicam drops.
+4. **Finish E5 (masks in embrace) on `lucas_luiza` Steadicam drops.** Phone 06 is done (2026-11-26, §2d): SAM 3.1 ties production SAM 2.1 there, with 0 swaps and 0 drops in every arm. Run `e5_masks` A1/A2 (+ d4sm) on camera 01 where SAM 2.1 dropped a dancer.
 5. **Anchor B2 on true ground truth (B5):** run 2- vs 3-camera subsets on **MammaEval-Dance** once credentials are supplied. *(Keep MAMMA `dev/v1.1.0` `--tri-irls` OFF on 2–3 phone sparse captures per our 2026-11-24 B2 finding.)*
