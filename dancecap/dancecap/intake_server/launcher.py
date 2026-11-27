@@ -31,6 +31,21 @@ def build_argv(take: str, media_dir: Path, spec_path: Path, speech: bool = False
     return argv
 
 
+def build_publish_argv(class_id: str, take: str, headset: str) -> list[str]:
+    """`publish <take> --headset <h> --want`, wrapped in local_jobs (the monitor shows it). Builds the class's
+    shelf copy only: no pod, no spending."""
+    argv = [sys.executable, "-m", "dancecap.pipeline.local_jobs", "run", "--label", publish_label(class_id, headset),
+            "--take", take, "--", sys.executable, "-m", "dancecap.publish", take, "--headset", headset, "--want"]
+    bad = [a for a in argv if a in FORBIDDEN or a.startswith("--max-cost")]
+    if bad:
+        raise ValueError(f"refusing to launch with {bad}")
+    return argv
+
+
+def publish_label(class_id: str, headset: str) -> str:
+    return f"publish {class_id} -> {headset}"
+
+
 def detached(argv: list[str], cwd: Path, log_path: Path) -> dict:
     log_path.parent.mkdir(parents=True, exist_ok=True)
     with open(log_path, "ab") as lf:
@@ -49,7 +64,11 @@ def record_only(argv: list[str], cwd: Path, log_path: Path) -> dict:
 def find_job(take: str, since: float, wait_s: float = 10.0, poll_s: float = 0.25) -> str | None:
     """The local_jobs record the wrapper wrote: the newest work/monitor/jobs/*.json labelled "class <take>" that
     started at or after `since` (waits up to wait_s for it to appear)."""
-    label = f"class {take}"
+    return find_job_label(f"class {take}", since, wait_s, poll_s)
+
+
+def find_job_label(label: str, since: float, wait_s: float = 10.0, poll_s: float = 0.25) -> str | None:
+    """The newest local_jobs record with this label that started at or after `since`."""
     d = paths.monitor_dir() / "jobs"
     deadline = time.time() + wait_s
     while True:

@@ -7,15 +7,28 @@ import dev.hm.intake.media.Hasher
 import dev.hm.intake.model.BatchState
 import dev.hm.intake.model.FileUpload
 import dev.hm.intake.net.IntakeClient
+import dev.hm.intake.net.IntakeError
+import dev.hm.intake.net.RouteSelector
+import dev.hm.intake.net.Routes
 import dev.hm.intake.net.Uploader
 import dev.hm.intake.net.Wire
 
 /** Glue between the Store and the pure [Uploader]: hashes, builds the request, persists progress. */
 class BatchRunner(private val ctx: Context, private val store: Store = Store.get(ctx)) {
 
+    private val tokens by lazy { TokenStore(ctx) }
+
+    /** A client on the selected route (USB first in auto mode, then Tailscale); Offline when none answers. */
     fun client(): IntakeClient {
-        val ts = TokenStore(ctx)
-        return IntakeClient(store.value.settings.intakeUrl, { ts.load() })
+        val sel = Routes.select(store.value.settings)
+        val r = sel.route ?: throw IntakeError.Offline(java.io.IOException("no route to the PC (${sel.summary})"))
+        return IntakeClient(r.baseUrl, { tokens.load() })
+    }
+
+    /** Called by the Uploader after an offline error: drop the cached route and pick again. */
+    private fun reroute(current: IntakeClient): IntakeClient? {
+        val r = Routes.reselect(store.value.settings, RouteSelector.Kind.INTAKE) ?: return null
+        return if (r.baseUrl.trimEnd('/') == current.base) current else IntakeClient(r.baseUrl, { tokens.load() })
     }
 
     fun run(batchId: String, isCancelled: () -> Boolean, onProgress: (done: Long, total: Long, label: String) -> Unit) {
@@ -60,7 +73,7 @@ class BatchRunner(private val ctx: Context, private val store: Store = Store.get
             }
         }
         val form = store.value.batches.getValue(batchId).form
-        Uploader(client(), listener, isCancelled = isCancelled)
+        Uploader(client(), listener, isCancelled = isCancelled, reroute = ::reroute)
             .run(batchId, batch.label, store.value.settings.deviceName, files, Wire.submitBody(form))
     }
 }

@@ -18,6 +18,10 @@ import dev.hm.intake.model.ReceivedVia
 import dev.hm.intake.model.TakeForm
 import dev.hm.intake.net.IntakeClient
 import dev.hm.intake.net.IntakeError
+import dev.hm.intake.net.ClassInfo
+import dev.hm.intake.net.HeadsetInfo
+import dev.hm.intake.net.RouteSelector
+import dev.hm.intake.net.Routes
 import dev.hm.intake.work.ReceiveReminderWorker
 import dev.hm.intake.work.UploadWorker
 import kotlinx.coroutines.Dispatchers
@@ -52,7 +56,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _groups = MutableStateFlow<List<List<String>>>(emptyList())
     val groups: StateFlow<List<List<String>>> = _groups
 
-    fun client() = IntakeClient(state.value.settings.intakeUrl, { tokens.load() })
+    /** Route chips: "USB" / "Tailscale" / "offline". */
+    val intakeRoute = Routes.intake
+    val monitorRoute = Routes.monitor
+
+    /** Blocking (route probe): call from Dispatchers.IO. Throws [IntakeError.Offline] when no route answers. */
+    fun client(): IntakeClient {
+        val sel = Routes.select(state.value.settings)
+        val r = sel.route ?: run {
+            online.value = false
+            throw IntakeError.Offline(java.io.IOException("no route to the PC (${sel.summary})"))
+        }
+        return IntakeClient(r.baseUrl, { tokens.load() })
+    }
+
+    /** Drop cached routes (settings changed, or a call failed) so the next call probes again. */
+    fun invalidateRoutes() = Routes.invalidate()
 
     fun say(m: String) { message.value = m }
 
@@ -194,6 +213,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         } catch (e: IntakeError.Offline) {
             online.value = false
+            Routes.invalidate(RouteSelector.Kind.INTAKE)
         } catch (e: IntakeError) {
             say(e.message ?: "error")
         }
@@ -222,11 +242,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // settings / pairing ------------------------------------------------------------------------
 
+    /**
+     * Pasted pairing link (Settings). A loopback base fills the USB slot (intakeUrl); an https *.ts.net base fills the
+     * Tailscale slot (remoteIntakeUrl). The same token serves both routes.
+     */
     fun pair(text: String) {
         try {
             val p = Pairing.parse(text)
+            val slot = Pairing.slotFor(p.baseUrl)
             tokens.save(p.token)
-            store.settings { it.copy(intakeUrl = p.baseUrl, deviceName = p.device) }
+            store.settings {
+                when (slot) {
+                    Pairing.Slot.USB -> it.copy(intakeUrl = p.baseUrl, deviceName = p.device)
+                    Pairing.Slot.TAILSCALE -> it.copy(remoteIntakeUrl = p.baseUrl, deviceName = p.device)
+                }
+            }
+            Routes.invalidate()
             pairStatus.value = "paired as ${p.device}"
             testConnection()
         } catch (e: Exception) {
@@ -246,6 +277,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val current = state.value.settings.intakeUrl.takeIf { tokens.isPaired }
+        // (deep links only ever fill the USB slot: confirmPair -> pair -> Pairing.slotFor(loopback) = USB)
         pendingPair.value = PendingPair(text, Pairing.hostOf(p.baseUrl), p.device, current?.let { Pairing.hostOf(it) })
     }
 
@@ -258,14 +290,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun unpair() { tokens.clear(); pairStatus.value = "not paired" }
 
     fun testConnection() = viewModelScope.launch(Dispatchers.IO) {
-        val c = client()
+        Routes.invalidate()
         try {
+            val c = client()
             val h = c.health()
             online.value = h.ok
             pairStatus.value = try {
                 val w = c.whoami(); "paired as ${w.device} (${w.scopes.joinToString()})"
             } catch (e: IntakeError.Unauthorized) { "server reachable, token rejected - pair again" }
-            say("PC online, chunk ${h.chunkBytes / 1048576} MiB")
+            say("PC online via ${(intakeRoute.value as? dev.hm.intake.net.RouteState.Up)?.route?.label ?: "?"}, chunk ${h.chunkBytes / 1048576} MiB")
         } catch (e: IntakeError.Offline) {
             online.value = false
             say("PC offline - uploads queued")
@@ -276,5 +309,92 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun healthPing() = viewModelScope.launch(Dispatchers.IO) {
         online.value = runCatching { client().health().ok }.getOrDefault(false)
+    }
+
+    /** Settings > Test both: each profile's health, regardless of the route setting. */
+    data class RouteTest(val intake: Map<String, String?>, val monitor: Map<String, String?>)
+    val routeTest = MutableStateFlow<RouteTest?>(null)
+
+    fun testBoth() = viewModelScope.launch(Dispatchers.IO) {
+        routeTest.value = null
+        val s = state.value.settings
+        routeTest.value = RouteTest(
+            Routes.selector.probeAll(s, RouteSelector.Kind.INTAKE),
+            Routes.selector.probeAll(s, RouteSelector.Kind.MONITOR),
+        )
+        Routes.invalidate()
+        runCatching { Routes.select(s, RouteSelector.Kind.INTAKE) }
+        runCatching { Routes.select(s, RouteSelector.Kind.MONITOR) }
+    }
+
+    // monitor -----------------------------------------------------------------------------------
+
+    /** The monitor URL on the selected route (null until selected or when none answers). */
+    val monitorUrl = MutableStateFlow<String?>(null)
+
+    fun selectMonitor(force: Boolean = false) = viewModelScope.launch(Dispatchers.IO) {
+        if (force) Routes.invalidate(RouteSelector.Kind.MONITOR)
+        monitorUrl.value = Routes.select(state.value.settings, RouteSelector.Kind.MONITOR).route?.baseUrl
+    }
+
+    // classes -> headset ------------------------------------------------------------------------
+
+    data class ClassesUi(
+        val classes: List<ClassInfo> = emptyList(),
+        val headsets: List<HeadsetInfo> = emptyList(),
+        val loaded: Boolean = false,
+        val error: String? = null,
+        val refreshing: Boolean = false,
+        /** (classId, headset) pairs with a request in flight. */
+        val pending: Set<Pair<String, String>> = emptySet(),
+    )
+    val classes = MutableStateFlow(ClassesUi())
+
+    suspend fun refreshClasses() = withContext(Dispatchers.IO) {
+        classes.value = classes.value.copy(refreshing = true)
+        try {
+            val c = client()
+            val hs = c.listHeadsets()
+            val cs = c.listClasses()
+            online.value = true
+            classes.value = classes.value.copy(classes = cs, headsets = hs, loaded = true, error = null, refreshing = false)
+        } catch (e: IntakeError.Offline) {
+            online.value = false
+            Routes.invalidate(RouteSelector.Kind.INTAKE)
+            classes.value = classes.value.copy(error = "No route to the PC: connect USB (adb reverse) or Tailscale.", refreshing = false)
+        } catch (e: IntakeError.ServerError) {
+            val m = if (e.status == 404) "The PC intake server has no classes API yet (update dancecap)." else e.message
+            classes.value = classes.value.copy(error = m, refreshing = false)
+        } catch (e: IntakeError) {
+            classes.value = classes.value.copy(error = e.message, refreshing = false)
+        }
+    }
+
+    fun sendToHeadset(classId: String, headset: String) = headsetAction(classId, headset) { c ->
+        val r = c.sendToHeadset(classId, headset)
+        say(if (r.state == "publishing") "Publishing $classId for $headset" else "$classId queued for $headset")
+    }
+
+    fun removeFromHeadset(classId: String, headset: String) = headsetAction(classId, headset) { c ->
+        c.removeFromHeadset(classId, headset)
+        say("$classId will be removed from $headset at its next sync")
+    }
+
+    private fun headsetAction(classId: String, headset: String, op: (IntakeClient) -> Unit) = viewModelScope.launch(Dispatchers.IO) {
+        val key = classId to headset
+        classes.value = classes.value.copy(pending = classes.value.pending + key)
+        try {
+            op(client())
+        } catch (e: IntakeError.ConsentBlocked) {
+            say("Not sent: " + e.blockers.joinToString("; ").ifEmpty { "publication consent missing" })
+        } catch (e: IntakeError.Offline) {
+            Routes.invalidate(RouteSelector.Kind.INTAKE)
+            say("PC not reachable")
+        } catch (e: IntakeError) {
+            say(e.message ?: "error")
+        } finally {
+            classes.value = classes.value.copy(pending = classes.value.pending - key)
+        }
+        refreshClasses()
     }
 }

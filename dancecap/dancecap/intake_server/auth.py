@@ -1,6 +1,8 @@
 """Device tokens, the remote (Tailscale) settings, the Host guard, the PUT rate limit and the audit log.
 
-devices.json  {name: {sha256, created, revoked}}   only sha256(token) is stored; tokens are compared in constant time
+devices.json  {name: {sha256, created, revoked, scopes, kind, tier?}}   only sha256(token) is stored; tokens are compared in
+              constant time. hmi_ tokens = phones (scope "intake"), hmq_ tokens = headsets (scope "headset")
+device_state.json {name: {last_seen, installed, free_bytes, app_version}}   what a device last reported
 settings.json {remote: {enabled: false, hosts: [], allowed_logins: []}}
 intake.log    one line per write: time, method, path, device, status, bytes (never a token)
 """
@@ -52,19 +54,50 @@ class _Cached:
             self._sig = None
 
 
+KINDS = ("phone", "headset")
+SCOPE_OF_KIND = {"phone": ["intake"], "headset": ["headset"]}
+PREFIX_OF_KIND = {"phone": "hmi_", "headset": "hmq_"}
+DEFAULT_TIER = "quest_10k"
+TIER_RE = re.compile(r"^quest_[0-9]{1,3}k$")
+TOUCH_EVERY_S = 30.0
+TOUCH_KEYS = ("last_seen", "installed", "free_bytes", "app_version")
+
+
 class Devices:
+    """devices.json {name: {sha256, created, revoked, scopes, kind, tier?}}: a record without "scopes" / "kind" (paired
+    before headsets existed) is a phone with ["intake"]. What a device last reported (last_seen, installed classes,
+    free bytes) lives apart in device_state.json, so the server's frequent writes can never undo a pair or a revoke
+    the CLI made at the same moment."""
+
     def __init__(self, root: Path):
         self.f = _Cached(Path(root) / "devices.json", dict)
+        self.state = _Cached(Path(root) / "device_state.json", dict)
+        self._touched: dict[str, float] = {}
+        self._tlock = threading.Lock()
 
-    def pair(self, name: str) -> str:
+    def pair(self, name: str, kind: str = "phone", tier: str | None = None) -> str:
         if not DEVICE_RE.match(name or ""):
             raise ValueError("device name: 1-32 of [A-Za-z0-9_-]")
-        # 'hmi_' prefix: a bare token_urlsafe starts with '-' 1 time in 32, and argparse then reads `--token -x...`
-        # as a missing value (seen 2026-11-26 as a flaky test); the prefix also makes leaked tokens greppable
-        token = "hmi_" + secrets.token_urlsafe(32)
+        if kind not in KINDS:
+            raise ValueError(f"kind: one of {', '.join(KINDS)}")
+        if kind == "headset":
+            tier = tier or DEFAULT_TIER
+            if not TIER_RE.match(tier):
+                raise ValueError("tier: quest_<N>k, e.g. quest_10k")
+        # 'hmi_' / 'hmq_' prefix: a bare token_urlsafe starts with '-' 1 time in 32, and argparse then reads
+        # `--token -x...` as a missing value (seen 2026-11-26 as a flaky test); the prefix also makes leaked tokens
+        # greppable and tells a phone token from a headset token at a glance
+        token = PREFIX_OF_KIND[kind] + secrets.token_urlsafe(32)
+        rec = {"sha256": sha256_hex(token), "created": time.time(), "revoked": False,
+               "scopes": list(SCOPE_OF_KIND[kind]), "kind": kind}
+        if kind == "headset":
+            rec["tier"] = tier
         d = dict(self.f.get())
-        d[name] = {"sha256": sha256_hex(token), "created": time.time(), "revoked": False}
+        d[name] = rec
         self.f.put(d)
+        st = dict(self.state.get())
+        if st.pop(name, None) is not None:   # a re-paired device starts with a clean report
+            self.state.put(st)
         return token
 
     def revoke(self, name: str) -> bool:
@@ -75,9 +108,61 @@ class Devices:
         self.f.put(d)
         return True
 
+    def record(self, name: str) -> dict | None:
+        """The device's record with defaults filled in and its last report merged (never the hash)."""
+        rec = self.f.get().get(name)
+        if not isinstance(rec, dict):
+            return None
+        kind = rec.get("kind") if rec.get("kind") in KINDS else "phone"
+        out = {"name": name, "kind": kind, "created": rec.get("created"), "revoked": bool(rec.get("revoked")),
+               "scopes": self._scopes_of(rec)}
+        if kind == "headset":
+            out["tier"] = rec.get("tier") if TIER_RE.match(str(rec.get("tier") or "")) else DEFAULT_TIER
+        st = self.state.get().get(name)
+        st = st if isinstance(st, dict) else {}
+        for k in TOUCH_KEYS:
+            out[k] = st.get(k)
+        return out
+
+    @staticmethod
+    def _scopes_of(rec: dict) -> list[str]:
+        sc = rec.get("scopes")
+        if isinstance(sc, list) and sc and all(isinstance(x, str) for x in sc):
+            return list(sc)
+        kind = rec.get("kind") if rec.get("kind") in KINDS else "phone"
+        return list(SCOPE_OF_KIND[kind])
+
+    def scopes(self, name: str) -> list[str]:
+        rec = self.f.get().get(name)
+        return self._scopes_of(rec) if isinstance(rec, dict) else []
+
+    def headsets(self) -> list[dict]:
+        return [r for r in (self.record(n) for n in sorted(self.f.get())) if r and r["kind"] == "headset"]
+
+    def touch(self, name: str, force: bool = False, **fields) -> bool:
+        """Record last_seen (now) and any of installed / free_bytes / app_version for a device. Written atomically,
+        at most once per TOUCH_EVERY_S per device unless force (a headset's report is always kept)."""
+        now = time.time()
+        with self._tlock:
+            if not force and now - self._touched.get(name, 0.0) < TOUCH_EVERY_S:
+                return False
+            self._touched[name] = now
+            st = dict(self.state.get())
+            cur = dict(st.get(name) or {})
+            cur["last_seen"] = now
+            cur.update({k: v for k, v in fields.items() if k in TOUCH_KEYS and k != "last_seen"})
+            st[name] = cur
+            self.state.put(st)
+            return True
+
     def listing(self) -> list[dict]:
-        return [{"device": k, "created": v.get("created"), "revoked": bool(v.get("revoked"))}
-                for k, v in sorted(self.f.get().items())]
+        out = []
+        for k in sorted(self.f.get()):
+            r = self.record(k)
+            if r:
+                out.append({"device": k, "created": r["created"], "revoked": r["revoked"], "kind": r["kind"],
+                            "tier": r.get("tier"), "last_seen": r.get("last_seen")})
+        return out
 
     def check(self, token: str | None) -> str | None:
         """The device name of a valid, unrevoked token (constant-time compare against every stored hash)."""

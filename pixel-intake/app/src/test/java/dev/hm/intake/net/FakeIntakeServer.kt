@@ -27,6 +27,30 @@ class FakeIntakeServer(val token: String = "t".repeat(43), val chunkBytes: Int =
     val puts = mutableListOf<String>()            // "fileId start-end/size"
     val submitBodies = mutableListOf<JSONObject>()
 
+    /** class_id -> ClassInfo JSON (REMOTE_AND_HEADSET.md §11); tests fill it via [addClass]. */
+    val classes = LinkedHashMap<String, JSONObject>()
+    val headsets = LinkedHashMap<String, JSONObject>()
+    val headsetCalls = mutableListOf<String>()   // "POST class/headset", "DELETE class/headset"
+
+    fun addHeadset(name: String, tier: String = "quest_10k") {
+        headsets[name] = JSONObject().put("name", name).put("tier", tier).put("created", 1.79e9).put("revoked", false)
+            .put("last_seen", JSONObject.NULL).put("installed", JSONArray()).put("free_bytes", JSONObject.NULL)
+    }
+
+    /** [published] = version already on the shelf for every headset (send answers 200 queued), else 202 publishing. */
+    fun addClass(id: String, created: Double, publishable: Boolean = true, blockers: List<String> = emptyList(), published: String? = null) {
+        val hs = JSONObject()
+        headsets.keys.forEach { h ->
+            hs.put(h, JSONObject().put("wanted", false).put("published_version", published ?: JSONObject.NULL)
+                .put("installed_version", JSONObject.NULL).put("job", JSONObject.NULL))
+        }
+        classes[id] = JSONObject().put("class_id", id).put("take", id).put("capture", "Mono_Test").put("title", "Class $id")
+            .put("subtitle", "test").put("created", created).put("has_splats", true)
+            .put("consent", JSONObject().put("lead", JSONObject().put("publication", publishable))
+                .put("follow", JSONObject().put("publication", if (publishable) true else "?")))
+            .put("publishable", publishable).put("blockers", JSONArray(blockers)).put("headsets", hs)
+    }
+
     // test hooks
     @Volatile var shaMismatchesToForce = 0
     @Volatile var lostPutResponses = 0              // process the PUT, then answer 503
@@ -65,6 +89,7 @@ class FakeIntakeServer(val token: String = "t".repeat(43), val chunkBytes: Int =
         if (ex.requestHeaders.getFirst("Authorization") != "Bearer $token") return err(ex, 401, "unauthorized")
         if (transientFailures > 0) { transientFailures--; return err(ex, 503, "unavailable") }
         val seg = path.trim('/').split('/')
+        if (seg.getOrNull(1) == "classes" || seg.getOrNull(1) == "headsets") return classesRoute(ex, m, seg, body)
         when {
             path == "/v1/whoami" -> send(ex, 200, JSONObject().put("device", "pixel").put("scopes", JSONArray(listOf("intake"))))
             path == "/v1/batches" && m == "POST" -> create(ex, JSONObject(String(body)))
@@ -109,6 +134,38 @@ class FakeIntakeServer(val token: String = "t".repeat(43), val chunkBytes: Int =
                 if (b.state != "uploading" && b.state != "complete") return err(ex, 409, "submitted")
                 batches.remove(b.id)
                 send(ex, 200, JSONObject().put("deleted", true))
+            }
+            else -> err(ex, 404, "not_found")
+        }
+    }
+
+    private fun classesRoute(ex: HttpExchange, m: String, seg: List<String>, body: ByteArray) {
+        when {
+            seg.size == 2 && seg[1] == "headsets" && m == "GET" ->
+                send(ex, 200, JSONObject().put("headsets", JSONArray(headsets.values.toList())))
+            seg.size == 2 && seg[1] == "classes" && m == "GET" ->
+                send(ex, 200, JSONObject().put("classes", JSONArray(classes.values.sortedByDescending { it.getDouble("created") })))
+            seg.size == 4 && seg[3] == "send-to-headset" && m == "POST" -> {
+                val c = classes[seg[2]] ?: return err(ex, 404, "unknown_class")
+                val h = JSONObject(String(body)).optString("headset")
+                headsetCalls += "POST ${seg[2]}/$h"
+                val st = c.getJSONObject("headsets").optJSONObject(h) ?: return err(ex, 404, "unknown_headset")
+                if (!c.getBoolean("publishable"))
+                    return err(ex, 409, "consent", JSONObject().put("blockers", c.getJSONArray("blockers")))
+                st.put("wanted", true)
+                if (!st.isNull("published_version")) {
+                    send(ex, 200, JSONObject().put("class_id", seg[2]).put("headset", h).put("state", "queued"))
+                } else {
+                    st.put("job", JSONObject().put("state", "running").put("label", "publish ${seg[2]}").put("started", 1.79e9))
+                    send(ex, 202, JSONObject().put("class_id", seg[2]).put("headset", h).put("state", "publishing"))
+                }
+            }
+            seg.size == 5 && seg[3] == "headsets" && m == "DELETE" -> {
+                val c = classes[seg[2]] ?: return err(ex, 404, "unknown_class")
+                headsetCalls += "DELETE ${seg[2]}/${seg[4]}"
+                val st = c.getJSONObject("headsets").optJSONObject(seg[4]) ?: return err(ex, 404, "unknown_headset")
+                st.put("wanted", false)
+                send(ex, 200, JSONObject().put("class_id", seg[2]).put("headset", seg[4]).put("wanted", false))
             }
             else -> err(ex, 404, "not_found")
         }

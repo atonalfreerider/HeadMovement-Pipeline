@@ -12,6 +12,12 @@ sealed class IntakeError(message: String, cause: Throwable? = null) : Exception(
     class ShaMismatch(msg: String) : IntakeError("422 sha256_mismatch: $msg")
     /** 401: token missing, wrong or revoked. Pair again. */
     class Unauthorized(msg: String) : IntakeError("401 unauthorized: $msg")
+    /** 409 consent or blocked on send-to-headset: the class cannot be published (consent missing, no film, no export
+     *  yet ...); [blockers] are human-readable reasons. */
+    class ConsentBlocked(val blockers: List<String>, msg: String) :
+        IntakeError("not publishable: " + (blockers.joinToString("; ").ifEmpty { msg }))
+    /** 403 scope: this token may not use that route (e.g. a headset token on an intake route). */
+    class Scope(msg: String) : IntakeError("403 scope: $msg")
     /** Any other HTTP error (403, 404, 413, 422 invalid, 429, 5xx, 507 ...). */
     class ServerError(val status: Int, val code: String, msg: String, val details: JSONObject = JSONObject()) :
         IntakeError("$status $code: $msg") {

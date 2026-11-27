@@ -62,4 +62,28 @@ class PairingTest {
         assertEquals("evil.example", Pairing.hostOf("https://evil.example"))
         assertEquals("127.0.0.1:8800", Pairing.hostOf("http://127.0.0.1:8800"))
     }
+
+    @Test fun tailscaleLinkFillsRemoteSlot() {
+        val p = Pairing.parse("hmintake://pair?u=https%3A%2F%2Fhm-pc.tail1234.ts.net%3A8443&t=$tok&d=pixel")
+        assertEquals(Pairing.Slot.TAILSCALE, Pairing.slotFor(p.baseUrl))
+        assertEquals(Pairing.Slot.USB, Pairing.slotFor("http://127.0.0.1:8800"))
+    }
+
+    @Test fun nonTsNetHttpsRefusedForRemoteSlot() {
+        try { Pairing.slotFor("https://intake.example.com:8443"); fail() } catch (e: Pairing.PairingError) { }
+        assertFalse(Pairing.isValidRemoteBaseUrl("https://intake.example.com"))
+        assertFalse(Pairing.isValidRemoteBaseUrl("http://hm-pc.tail1234.ts.net:8443"))   // https only
+        assertFalse(Pairing.isValidRemoteBaseUrl("https://ts.net"))
+        assertFalse(Pairing.isValidRemoteBaseUrl("https://hm-pc.ts.net.evil.example"))
+        assertFalse(Pairing.isValidRemoteBaseUrl("https://127.0.0.1:8800"))
+        assertTrue(Pairing.isValidRemoteBaseUrl("https://hm-pc.tail1234.ts.net:8443"))
+        assertTrue(Pairing.isValidRemoteBaseUrl("https://HM-PC.tail1234.TS.NET/"))
+    }
+
+    @Test fun deepLinkStillRefusesNonLoopback() {
+        // requestPair accepts a deep link only when isLoopback(base): a ts.net link parses but is not loopback
+        val p = Pairing.parse("hmintake://pair?u=https%3A%2F%2Fhm-pc.tail1234.ts.net%3A8443&t=$tok")
+        assertFalse(Pairing.isLoopback(p.baseUrl))
+        assertTrue(Pairing.isLoopback(Pairing.parse("hmintake://pair?u=http%3A%2F%2F127.0.0.1%3A8800&t=$tok").baseUrl))
+    }
 }

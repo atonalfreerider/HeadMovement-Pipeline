@@ -243,6 +243,49 @@ class UploaderTest {
         } catch (e: IntakeError.Conflict) { assertEquals("batch_conflict", e.code); assertNull(e.received) }
     }
 
+    @Test fun routeSwitchMidUploadResumesFromServerOffset() {
+        // USB route = a proxy that forwards 2 chunk PUTs, forwards the 3rd and then dies before answering
+        // (the server stored it). The uploader asks for another route (Tailscale = direct), re-reads the
+        // file's offset there and continues without resending the stored chunk.
+        val data = bytes(chunk * 5 + 10)
+        UnpluggableProxy(server.baseUrl, forwardPutsThenUnplug = 2).use { usb ->
+            val usbClient = IntakeClient(usb.baseUrl, { server.token }, 2000, 5000)
+            val switched = mutableListOf<String>()
+            val listener = object : Uploader.Listener {
+                override fun onRouteChanged(baseUrl: String) { switched += baseUrl }
+            }
+            val up = Uploader(usbClient, listener, sleeper = { sleeps += it }, random = Random(1),
+                reroute = { cur -> if (usb.unplugged && cur.base != client.base) client else null })
+            val res = up.run("batch_route_1", "c", "pixel", listOf(file("file_route_001", data)), Wire.submitBody(form()))
+            assertTrue(usb.unplugged)
+            assertEquals(listOf(server.baseUrl), switched)
+            assertEquals(server.baseUrl, up.client.base)
+            assertEquals(listOf(
+                "file_route_001 0-1023/5130",
+                "file_route_001 1024-2047/5130",
+                "file_route_001 2048-3071/5130",     // stored, response lost on the USB route
+                "file_route_001 3072-4095/5130",     // resumed on the other route at the server's offset
+                "file_route_001 4096-5119/5130",
+                "file_route_001 5120-5129/5130",
+            ), server.puts)
+            assertTrue("no backoff sleep on a route switch", sleeps.isEmpty())
+            assertArrayEquals(data, server.fileBytes("batch_route_1", "file_route_001"))
+            assertEquals("submitted", res.submitted!!.state)
+        }
+    }
+
+    @Test fun noOtherRouteFallsBackToBackoff() {
+        val data = bytes(chunk * 2)
+        UnpluggableProxy(server.baseUrl, forwardPutsThenUnplug = 0).use { usb ->
+            val up = Uploader(IntakeClient(usb.baseUrl, { server.token }, 2000, 5000), sleeper = { sleeps += it },
+                random = Random(1), maxConsecutiveFailures = 3, reroute = { null })
+            try { up.run("batch_route_2", "c", "pixel", listOf(file("file_route_002", data)), null); fail() }
+            catch (e: Uploader.GaveUp) { }
+            assertEquals(2, sleeps.size)
+            assertEquals(chunk.toLong(), server.batches["batch_route_2"]!!.files["file_route_002"]!!.received)
+        }
+    }
+
     @Test fun listGetDelete() {
         uploader().run("batch_ld_1", "c", "pixel", listOf(file("file_ld_00001", bytes(10))), null)
         assertEquals("batch_ld_1", client.listBatches().single().getString("batch_id"))

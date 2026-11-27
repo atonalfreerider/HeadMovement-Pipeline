@@ -14,16 +14,24 @@ import kotlin.random.Random
  * - Transient errors (offline, 429, 5xx except 507): exponential backoff 2 s .. 5 min with jitter; after
  *   [maxConsecutiveFailures] in a row, throw [GaveUp] (state stays resumable).
  * - 401 / 507 / other 4xx are surfaced immediately.
+ * - Route switch ([reroute], e.g. USB cable pulled -> Tailscale): on an offline error the uploader asks [reroute] for a
+ *   client on another route. If it gets one, an interrupted chunk PUT is not blindly resent: the file's offset is re-read
+ *   from the server (GET status) on the new route and the upload resumes there.
  */
 class Uploader(
-    private val client: IntakeClient,
+    client: IntakeClient,
     private val listener: Listener = Listener.NONE,
     private val sleeper: (Long) -> Unit = { Thread.sleep(it) },
     private val random: Random = Random.Default,
     private val maxConsecutiveFailures: Int = 8,
     private val hasher: (ByteSource) -> String = { Hashing.sha256(it) },
     private val isCancelled: () -> Boolean = { false },
+    private val reroute: ((IntakeClient) -> IntakeClient?)? = null,
 ) {
+    /** The client in use; replaced when [reroute] finds another route. */
+    var client: IntakeClient = client
+        private set
+
     class UploadFile(val spec: IntakeClient.FileSpec, val source: ByteSource)
 
     interface Listener {
@@ -33,6 +41,7 @@ class Uploader(
         fun onRetry(attempt: Int, delayMs: Long, error: Throwable) {}
         fun onCompleted(c: IntakeClient.Completed) {}
         fun onSubmitted(s: IntakeClient.Submitted) {}
+        fun onRouteChanged(baseUrl: String) {}
 
         companion object { val NONE = object : Listener {} }
     }
@@ -40,6 +49,8 @@ class Uploader(
     class GaveUp(cause: Throwable) : Exception("gave up after repeated failures: ${cause.message}", cause)
     class FileFailed(val fileId: String, reason: String) : Exception("file $fileId failed: $reason")
     class Cancelled : Exception("cancelled")
+    /** Internal: the route changed during an operation that must not be blindly repeated (a chunk PUT). */
+    private class RouteSwitched : Exception("route switched")
 
     data class Result(val completed: IntakeClient.Completed, val submitted: IntakeClient.Submitted?)
 
@@ -51,8 +62,13 @@ class Uploader(
         return (base * jitter).toLong().coerceIn(1_000L, 300_000L)
     }
 
-    /** Run [op] with retry for transient failures. */
-    fun <T> retrying(op: () -> T): T {
+    /**
+     * Run [op] with retry for transient failures. When the PC is unreachable and [reroute] finds another route, the
+     * client is swapped and [op] runs again at once, unless [throwOnSwitch] (then [RouteSwitched] is thrown).
+     */
+    fun <T> retrying(op: () -> T): T = retrying(false, op)
+
+    private fun <T> retrying(throwOnSwitch: Boolean, op: () -> T): T {
         while (true) {
             if (isCancelled()) throw Cancelled()
             try {
@@ -60,14 +76,31 @@ class Uploader(
                 failures = 0
                 return r
             } catch (e: Throwable) {
+                if (e is RouteSwitched) throw e
                 if (!isTransient(e)) throw e
                 failures++
                 if (failures >= maxConsecutiveFailures) throw GaveUp(e)
+                if (isUnreachable(e) && switchRoute()) {
+                    if (throwOnSwitch) throw RouteSwitched()
+                    continue
+                }
                 val d = backoffMs(failures)
                 listener.onRetry(failures, d, e)
                 sleeper(d)
             }
         }
+    }
+
+    private fun isUnreachable(e: Throwable) = e is IntakeError.Offline || e is java.io.IOException
+
+    /** True when [reroute] gave a client on a different base URL. */
+    private fun switchRoute(): Boolean {
+        val r = reroute ?: return false
+        val next = runCatching { r(client) }.getOrNull() ?: return false
+        if (next.base == client.base) return false
+        client = next
+        listener.onRouteChanged(next.base)
+        return true
     }
 
     private fun isTransient(e: Throwable) =
@@ -119,10 +152,16 @@ class Uploader(
                 if (got != want) throw FileFailed(fileId, "local file shorter than declared size")
                 streamPos += got
                 try {
-                    val r = retrying { client.putChunk(batchId, fileId, offset, size, buf, got) }
+                    val r = retrying(throwOnSwitch = true) { client.putChunk(batchId, fileId, offset, size, buf, got) }
                     offset = r.received
                     listener.onProgress(fileId, r.received, size, r.done, r.verified)
                     if (r.done && r.verified) return
+                } catch (e: RouteSwitched) {
+                    // The PUT may or may not have landed: ask the server (on the new route) where to continue.
+                    val now = retrying { client.fileStatus(batchId, fileId) }
+                    listener.onProgress(fileId, now.received, size, now.done, now.verified)
+                    if (now.done && now.verified) return
+                    offset = now.received
                 } catch (e: IntakeError.Conflict) {
                     val rec = e.received ?: retrying { client.fileStatus(batchId, fileId) }.received
                     offset = rec

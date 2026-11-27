@@ -52,4 +52,31 @@ object Pairing {
     }.getOrNull() ?: u
 
     fun isValidBaseUrl(u: String): Boolean = runCatching { checkBaseUrl(u) }.isSuccess
+
+    /** The Tailscale slot: https only, and the host must be a MagicDNS name ending in .ts.net. */
+    fun checkRemoteBaseUrl(u: String) {
+        checkBaseUrl(u)
+        val uri = URI(u)
+        if (uri.scheme?.lowercase() != "https") throw PairingError("Tailscale address must be https://")
+        val host = uri.host?.lowercase().orEmpty()
+        if (!host.endsWith(".ts.net") || host.length <= ".ts.net".length) throw PairingError("Tailscale address must end with .ts.net")
+    }
+
+    fun isValidRemoteBaseUrl(u: String): Boolean = runCatching { checkRemoteBaseUrl(u) }.isSuccess
+
+    /** Which settings slot a pasted pairing link fills. */
+    enum class Slot { USB, TAILSCALE }
+
+    /**
+     * Pasted links (Settings): a loopback base fills the USB slot (intakeUrl); an https *.ts.net base fills the
+     * Tailscale slot (remoteIntakeUrl). Anything else is refused. Deep links stay loopback-only (see requestPair).
+     */
+    fun slotFor(baseUrl: String): Slot {
+        checkBaseUrl(baseUrl)
+        return when {
+            isLoopback(baseUrl) -> Slot.USB
+            isValidRemoteBaseUrl(baseUrl) -> Slot.TAILSCALE
+            else -> throw PairingError("paste a USB (127.0.0.1) or Tailscale (https://<pc>.ts.net) pairing link")
+        }
+    }
 }

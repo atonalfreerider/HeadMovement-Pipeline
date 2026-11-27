@@ -189,16 +189,30 @@ data class FileUpload(
 }
 
 data class Settings(
+    /** USB profile (adb reverse). */
     val intakeUrl: String = "http://127.0.0.1:8800",
     val monitorUrl: String = "http://127.0.0.1:8790/",
     val gapMin: Int = 10,
     val wifiOnlyDefault: Boolean = true,
     val deviceName: String = "pixel",
+    /** Tailscale profile: https://<host>.ts.net:8443 (intake) and https://<host>.ts.net/ (monitor); "" = not set. */
+    val remoteIntakeUrl: String = "",
+    val remoteMonitorUrl: String = "",
+    /** "auto" (USB, then Tailscale) | "usb" | "tailscale". */
+    val route: String = ROUTE_AUTO,
 ) {
     fun toJson(): JSONObject = JSONObject().put("intakeUrl", intakeUrl).put("monitorUrl", monitorUrl)
         .put("gapMin", gapMin).put("wifiOnlyDefault", wifiOnlyDefault).put("deviceName", deviceName)
+        .put("remoteIntakeUrl", remoteIntakeUrl).put("remoteMonitorUrl", remoteMonitorUrl).put("route", route)
 
     companion object {
+        const val ROUTE_AUTO = "auto"
+        const val ROUTE_USB = "usb"
+        const val ROUTE_TAILSCALE = "tailscale"
+        val ROUTES = listOf(ROUTE_AUTO, ROUTE_USB, ROUTE_TAILSCALE)
+
+        fun parseRoute(s: String?): String = s?.lowercase()?.takeIf { it in ROUTES } ?: ROUTE_AUTO
+
         fun fromJson(o: JSONObject?): Settings {
             val d = Settings()
             if (o == null) return d
@@ -206,6 +220,8 @@ data class Settings(
                 o.optString("intakeUrl", d.intakeUrl), o.optString("monitorUrl", d.monitorUrl),
                 o.optInt("gapMin", d.gapMin), o.optBoolean("wifiOnlyDefault", d.wifiOnlyDefault),
                 o.optString("deviceName", d.deviceName),
+                o.optString("remoteIntakeUrl", d.remoteIntakeUrl), o.optString("remoteMonitorUrl", d.remoteMonitorUrl),
+                parseRoute(o.optStringOrNull("route")),
             )
         }
     }

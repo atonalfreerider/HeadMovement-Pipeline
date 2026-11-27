@@ -104,6 +104,23 @@ class IntakeClient(
     fun deleteBatch(batchId: String): Boolean =
         JSONObject(call("DELETE", "/v1/batches/${enc(batchId)}").body).optBoolean("deleted")
 
+    // classes / headsets (intake scope) ----------------------------------------------------------
+
+    fun listClasses(): List<ClassInfo> = ClassesWire.parseClasses(JSONObject(call("GET", "/v1/classes").body))
+
+    fun listHeadsets(): List<HeadsetInfo> = ClassesWire.parseHeadsets(JSONObject(call("GET", "/v1/headsets").body))
+
+    /** 202 "publishing" or 200 "queued"; 409 consent|blocked -> [IntakeError.ConsentBlocked]; 404 -> ServerError(unknown_*). */
+    fun sendToHeadset(classId: String, headset: String): SendResult {
+        val r = call("POST", "/v1/classes/${enc(classId)}/send-to-headset", json = JSONObject().put("headset", headset))
+        val o = JSONObject(r.body)
+        return SendResult(o.optString("class_id", classId), o.optString("headset", headset), o.optString("state"), r.status)
+    }
+
+    /** DELETE: unmark wanted; returns the server's "wanted" (false). */
+    fun removeFromHeadset(classId: String, headset: String): Boolean =
+        JSONObject(call("DELETE", "/v1/classes/${enc(classId)}/headsets/${enc(headset)}").body).optBoolean("wanted", false)
+
     // --------------------------------------------------------------------------------------------
 
     private fun call(
@@ -167,6 +184,9 @@ class IntakeClient(
             val details = err?.optJSONObject("details") ?: JSONObject()
             return when {
                 status == 401 -> IntakeError.Unauthorized(msg)
+                status == 409 && (code == "consent" || code == "blocked") -> IntakeError.ConsentBlocked(
+                    details.optJSONArray("blockers")?.let { a -> List(a.length()) { a.optString(it) } }.orEmpty(), msg)
+                status == 403 && code == "scope" -> IntakeError.Scope(msg)
                 status == 409 -> IntakeError.Conflict(code, if (details.has("received")) details.getLong("received") else null, details, msg)
                 status == 416 -> IntakeError.RangeError(msg)
                 status == 422 && code == "sha256_mismatch" -> IntakeError.ShaMismatch(msg)

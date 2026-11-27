@@ -13,6 +13,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -22,9 +23,12 @@ import dev.hm.intake.model.BatchState
 @Composable
 fun UploadsScreen(vm: AppViewModel) {
     val state by vm.state.collectAsStateWithLifecycle()
+    val route by vm.intakeRoute.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { vm.healthPing() }
     val batches = state.batches.values.filter { it.state != BatchState.DRAFT }.sortedByDescending { it.createdMs }
-    if (batches.isEmpty()) { Text("Nothing sent yet.", Modifier.padding(16.dp)); return }
     LazyColumn(Modifier.fillMaxWidth()) {
+        item { RouteChip(route, modifier = Modifier.padding(start = 12.dp, top = 8.dp)) }
+        if (batches.isEmpty()) item { Text("Nothing sent yet.", Modifier.padding(16.dp)) }
         items(batches, key = { it.batchId }) { b ->
             Card(Modifier.fillMaxWidth().padding(8.dp)) {
                 Column(Modifier.padding(8.dp)) {

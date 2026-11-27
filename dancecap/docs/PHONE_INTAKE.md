@@ -90,6 +90,23 @@ A host given with a port matches only that port; one without a port matches that
 still required on every request. Pair the phone with `--url https://<pc>.<tailnet>.ts.net:8443` to use this address.
 The monitor has its own, separate remote setting (`docs/PIPELINE_MONITOR.md`, "Linux, phone and remote access").
 
+**The whole setup, and the headset, are in `docs/REMOTE_AND_HEADSET.md`** (the owner steps, why the phone never holds a
+cloud key, and the HTTP contract in its section 11). Two helpers do the settings above for both servers and check what
+is still missing; neither runs sudo or `tailscale funnel`:
+
+```bash
+../.venv/bin/python -m dancecap.intake_server remote-setup --host <pc>.<tailnet>.ts.net --login you@example.com \
+    [--apply-serve]          # intake + work/monitor/settings.json; --apply-serve also runs the two serve commands
+../.venv/bin/python -m dancecap.intake_server remote-check [--probe]   # tailscale, serve handlers, funnel (warns),
+                                                                       # both remote modes; exit 0 when complete
+```
+
+Since 2026-11-26 tokens carry a scope. `hmi_` tokens (phones, and every device paired before) have `intake`: the
+`/v1/batches` routes plus `GET /v1/classes`, `GET /v1/headsets`, `POST /v1/classes/<class>/send-to-headset` and
+`DELETE /v1/classes/<class>/headsets/<headset>`. `hmq_` tokens (a Quest, made by `pair-headset`) have `headset`: only
+`/v1/headset/{catalog,manifest,blob,want,report}`. A token used on a route outside its scope gets 403 `scope`. The
+headset reads the class shelf `work/publish/` that `python -m dancecap.publish` writes (REMOTE_AND_HEADSET.md 5).
+
 ## 5. What submit runs
 
 After the batch is uploaded and completed, the phone submits the take name, dancers, dance and consent. The server:

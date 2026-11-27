@@ -2,7 +2,8 @@
 
 Guard on every request (before_request): the Host must be a loopback host on this port or, when remote mode is on, a
 configured remote host whose request carries an allowed Tailscale-User-Login (403); every route except GET /v1/health
-needs a valid, unrevoked device token (401). No cookies, no CORS headers, Cache-Control: no-store.
+needs a valid, unrevoked device token (401) whose scope the route allows (403 "scope": phones hold "intake", headsets
+"headset"; classes.py). No cookies, no CORS headers, Cache-Control: no-store.
 """
 from __future__ import annotations
 
@@ -19,6 +20,7 @@ from ..pipeline import local_jobs, paths, takes
 from ..pipeline import probe as pprobe
 from ..pipeline.util import TAKE_RE
 from . import API_VERSION, CHUNK_BYTES, DEFAULT_PORT, launcher as launcher_mod
+from . import classes as classes_mod
 from . import probe as iprobe
 from .auth import Audit, Devices, RateLimit, Settings, loopback_hosts, remote_host_match
 from .store import ID_RE, MAX_FILES, MAX_TOTAL, SCHEMA, Store, ext_of, kind_of, read_json, safe_stem, \
@@ -32,6 +34,7 @@ IDLE_S = 3600.0
 PUT_RESERVE_BYTES = 256 << 20   # PUT answers 507 before the disk drops below this
 META_KEYS = ("mtime", "duration_s", "width", "height", "fps", "rotation", "codec", "creation_time", "received_via")
 SUBMITTED = ("submitted", "running", "done", "failed")
+AUDITED_GET = ("/v1/headset/", "/v1/headsets", "/v1/classes")
 
 
 class ApiError(Exception):
@@ -296,6 +299,14 @@ def create_app(root: Path | None = None, probe_fn=None, launcher=None, port: int
         if not dev:
             raise ApiError(401, "unauthorized", "missing, wrong or revoked device token")
         g.device = dev
+        # scopes (docs/REMOTE_AND_HEADSET.md 11): a route declares its scope with classes.scoped(); every other
+        # route needs "intake" (phones), so a headset token can only reach the headset routes and whoami
+        view = app.view_functions.get(request.endpoint) if request.endpoint else None
+        if view is not None:
+            need = getattr(view, "_hm_scope", "intake")
+            if need != "any" and need not in I.devices.scopes(dev):
+                raise ApiError(403, "scope", f"this token does not have the {need!r} scope")
+        I.devices.touch(dev)
         return None
 
     @app.after_request
@@ -307,6 +318,9 @@ def create_app(root: Path | None = None, probe_fn=None, launcher=None, port: int
         if request.method not in ("GET", "HEAD", "OPTIONS"):
             n = int(getattr(g, "nbytes", 0) or 0) if request.method == "PUT" else int(request.content_length or 0)
             I.audit.write(request.method, request.path, getattr(g, "device", None), resp.status_code, n)
+        elif request.path.startswith(AUDITED_GET):   # who read which class: every class/headset read is logged
+            n = int(getattr(g, "nbytes", 0) or 0)
+            I.audit.write(request.method, request.path, getattr(g, "device", None), resp.status_code, n)
         return resp
 
     # ------------------------------------------------------------------ system
@@ -315,8 +329,9 @@ def create_app(root: Path | None = None, probe_fn=None, launcher=None, port: int
         return ok({"ok": True, "version": API_VERSION, "chunk_bytes": CHUNK_BYTES, "server_time": time.time()})
 
     @app.get("/v1/whoami")
+    @classes_mod.scoped("any")
     def whoami():
-        return ok({"device": g.device, "scopes": ["intake"]})
+        return ok({"device": g.device, "scopes": I.devices.scopes(g.device)})
 
     # ------------------------------------------------------------------ batches
     @app.post("/v1/batches")
@@ -608,6 +623,8 @@ def create_app(root: Path | None = None, probe_fn=None, launcher=None, port: int
             st.save(doc)
             return ok(answer, 202)
 
+    # ------------------------------------------------------------------ classes and headsets (classes.py)
+    classes_mod.register(app, I, ok, body, ApiError)
     return app
 
 

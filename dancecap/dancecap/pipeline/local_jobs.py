@@ -177,7 +177,9 @@ def cmd_run(a, cmd: list[str]) -> int:
     log = jobs_dir() / f"{j.id}.log"
     j.update(log=str(log))
     with log.open("ab") as lf:
-        proc = subprocess.Popen(cmd, stdout=lf, stderr=subprocess.STDOUT)
+        # DANCECAP_LOCAL_JOB tells a wrapped tool that the monitor already shows it (dancecap.publish then does not
+        # register a second job for itself)
+        proc = subprocess.Popen(cmd, stdout=lf, stderr=subprocess.STDOUT, env=dict(os.environ, DANCECAP_LOCAL_JOB=j.id))
     j.update(pid=proc.pid)
     stop = threading.Event()
     t = threading.Thread(target=_tail_into, args=(j, log, stop), daemon=True)

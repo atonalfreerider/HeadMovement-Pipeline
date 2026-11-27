@@ -195,6 +195,25 @@ On the PC:
 
 ## 6. Hosting the class for the Quest 3
 
+> **Built 2026-11-26 (no cloud):** `python -m dancecap.publish <take> --headset quest3 [--want] [--target
+> shelf|dir|adb]` (docs/REMOTE_AND_HEADSET.md 5). The PC itself is the host: the intake server serves the shelf to
+> paired headsets over Tailscale or USB `adb reverse`, so R2 below is not needed for one owner's headsets. What was
+> built differs from the plan below in these points:
+>
+> - **One splat tier per headset** (`quest_10k` for a Quest 3 by default, from the headset's pairing), not quest_25k.
+>   A class is about 30-140 MB (the gui_julissa_h class: 24 files, 64 MB, WAV audio kept).
+> - **The shelf** (`work/publish/`, content-addressed like the R2 layout planned here):
+>   `blobs/sha256/<h[:2]>/<h>` (hard links or copies, stored once), `classes/<class_id>/<tier>/<version>/manifest.json`
+>   (`version` = first 12 hex of sha256 of the canonical files list), `shelf.json` (written last),
+>   `headsets/<name>.json` (`{"wanted": {...}}`), `jobs.json` (the send-to-headset publish jobs).
+> - **Headset install folder:** `Android/data/com.headmovement.viewer/files/hm_classes/<class_id>/`, next to `hm_data`
+>   (so a USB `deploy_data -Push` never deletes a class).
+> - **A film per class:** the take's own film when it has no camera-video shots, else a generated auto-directed heat
+>   film (`film_heat.build_direction`), plus a poster re-encoded without metadata.
+> - **Runpod S3 is not a host for this:** its S3 API (EU-RO-1 works) has no presigned URLs, so a headset or phone
+>   would need a key that reads, writes and deletes every network volume. Rejected (REMOTE_AND_HEADSET.md 4.3).
+> - R2 + a Worker (option A) stays the recommendation if classes must reach headsets while the PC is off.
+
 What the headset needs per class:
 
 - One 2-dancer capture measures 90-205 MB today (`head-movement/Builds/data`).
@@ -214,7 +233,7 @@ Monthly cost for about 10 classes a month. Prices were fetched on 2026-11-26 unl
 | D. AWS S3 + CloudFront free plan | CloudFront | AWS | $0 within 100 GB transfer | The free plan has no private origins, so private access costs money |
 | E. Hugging Face private dataset | HF token on each headset | HF | $0 (100 GB private) | Not for participant likeness; public is ruled out |
 | F. Google Drive (AI Pro, 2-5 TB) | not suitable for headset downloads (quotas, interstitial pages, OAuth) | none | $0 | Good for raw video and the Colab working cache only |
-| **G. No cloud: adb push over USB or Wi-Fi (v1)** | `publish --target adb` (planned, not built yet) would write to `/sdcard/Android/data/com.headmovement.viewer/files/hm_data` | none | $0 | Works now, best privacy, needs the headset near the PC |
+| **G. No cloud: the PC's shelf over Tailscale / USB, or adb push (v1, built)** | the intake server's `/v1/headset/*` routes, or `publish --target adb` into `/sdcard/Android/data/com.headmovement.viewer/files/hm_classes/<class>` | none | $0 | Built 2026-11-26, best privacy; needs the PC on (or the headset near it for adb) |
 
 Recommendation for splat playback hosting and "push to headset":
 
@@ -248,11 +267,13 @@ Recommendation for splat playback hosting and "push to headset":
 
 - Uploads to the PC need each dancer's `cloud_processing` consent before any pod step runs. analyze already blocks pod
   stages without it. The form records who confirmed consent and when (`consent.confirmed_by`, `confirmed_at`).
-- Publishing to any cloud host needs the existing `publication` consent scope to be `true` for both dancers.
-  `publish --target r2` will refuse without it. Who may see a class (only you, the class group, or each couple) is set
+- Publishing needs the existing `publication` consent scope to be `true` for both dancers. Built 2026-11-26:
+  `python -m dancecap.publish` (every target) exits 3 without it, and the intake server's send-to-headset answers 409
+  `consent` (`takes.publication_consent`). A future `--target r2` uses the same check. Who may see a class (only you, the class group, or each couple) is set
   by headset token groups and is still to be decided.
 - Raw participant videos stay on the Pixel and the PC, plus Drive if you choose. None of them go to Cloudflare.
-- Publishing strips GPS and location metadata. The bucket stays private, and tokens are revocable.
+- Publishing never ships video, `cameras/` or the room model, re-encodes posters without metadata and drops location
+  fields from `video_meta.json`. The bucket stays private, and tokens are revocable.
 - Opening the monitor to your tailnet weakens today's localhost-only design. It stays off by default, checks your
   Tailscale login before handing out the token, and has unit tests. The phone's device token can never start paid work.
 
@@ -275,15 +296,17 @@ Recommendation for splat playback hosting and "push to headset":
    2. Turn on MagicDNS and HTTPS certificates. Machine names appear in public certificate logs, so rename the PC first
       if its name is sensitive.
    3. Run `tailscale serve --bg 8790` and `tailscale serve --bg --https=8443 8800`.
-   4. Send me the ts.net hostname and your Tailscale login so they can go in the allowlist.
+   4. Run `python -m dancecap.intake_server remote-setup --host <pc>.<tailnet>.ts.net --login <you>` and
+      `remote-check` (or send me the ts.net hostname and your Tailscale login). Full steps: REMOTE_AND_HEADSET.md 3.
 7. Keep the intake server running during class evenings: `python -m dancecap.intake_server serve`. A systemd
    `--user` unit is offered in the docs, and you install it yourself.
 8. **Cloud hosting (later):**
    1. Create a free Cloudflare account and enable R2.
    2. Create a bucket `hm-classes` and an R2 API token scoped to it, saved in `~/.secrets/api-keys/r2.env`.
    3. Run `npx wrangler login` yourself.
-9. Approve the Quest app changes (INTERNET permission, ClassSync, pairing screen). Enable wireless debugging on the
-   Quest for the adb path (used by `publish --target adb` once it is built; it does not exist yet).
+9. Approve the Quest app changes (INTERNET permission, ClassSync, Classes panel). Pair the headset once by USB with
+   `python -m dancecap.intake_server pair-headset --name quest3 --adb <serial> --url https://<pc>.<tailnet>.ts.net:8443
+   --url http://127.0.0.1:8800` (REMOTE_AND_HEADSET.md 5.5). `publish --target adb` (built) is the offline path.
 10. Finish the Colab setup and confirm your Drive quota at one.google.com/storage.
 
 ## 9. Open decisions

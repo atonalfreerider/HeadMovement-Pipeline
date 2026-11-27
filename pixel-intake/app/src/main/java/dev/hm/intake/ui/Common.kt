@@ -8,6 +8,7 @@ import android.util.Size
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -68,4 +69,18 @@ fun clipSummary(c: Clip): String = buildString {
     c.fps?.let { append("  %.2f fps".format(it)) }
     if (c.rotation != 0) append("  rot ${c.rotation}")
     c.codec?.let { append("  " + it.removePrefix("video/")) }
+}
+
+/** Small chip naming the active route to the PC: "USB", "Tailscale" or "offline". */
+@Composable
+fun RouteChip(state: dev.hm.intake.net.RouteState, prefix: String = "PC", modifier: Modifier = Modifier) {
+    val (bg, fg) = when (state) {
+        is dev.hm.intake.net.RouteState.Up -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
+        is dev.hm.intake.net.RouteState.Down -> MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
+        else -> MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Box(modifier.background(bg, androidx.compose.foundation.shape.RoundedCornerShape(50))
+        .padding(horizontal = 10.dp, vertical = 3.dp)) {
+        Text("$prefix: ${state.chip}", color = fg, style = MaterialTheme.typography.labelMedium)
+    }
 }

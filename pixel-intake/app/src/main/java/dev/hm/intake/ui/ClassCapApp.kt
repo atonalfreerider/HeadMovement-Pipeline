@@ -33,6 +33,7 @@ enum class Tab(val route: String, val label: String, val glyph: String) {
     TAKES("takes", "Takes", "☰"),
     SEND("send", "Send", "➤"),
     UPLOADS("uploads", "Uploads", "⇅"),
+    CLASSES("classes", "Classes", "▣"),
     MONITOR("monitor", "Monitor", "◎"),
     SETTINGS("settings", "Settings", "✱"),
 }
@@ -78,7 +79,7 @@ fun ClassCapApp(vm: AppViewModel) {
                     Tab.entries.forEach { t ->
                         NavigationBarItem(
                             selected = current == t.route, onClick = { go(t.route) },
-                            icon = { Text(t.glyph) }, label = { Text(t.label, maxLines = 1) },
+                            icon = { Text(t.glyph) }, label = { Text(t.label, maxLines = 1, style = MaterialTheme.typography.labelSmall) },
                         )
                     }
                 }
@@ -100,6 +101,7 @@ fun ClassCapApp(vm: AppViewModel) {
                         composable(Tab.TAKES.route) { TakesScreen(vm) { go(Tab.SEND.route) } }
                         composable(Tab.SEND.route) { SendScreen(vm) }
                         composable(Tab.UPLOADS.route) { UploadsScreen(vm) }
+                        composable(Tab.CLASSES.route) { ClassesScreen(vm) }
                         composable(Tab.MONITOR.route) { MonitorScreen(vm) }
                         composable(Tab.SETTINGS.route) { SettingsScreen(vm) }
                     }

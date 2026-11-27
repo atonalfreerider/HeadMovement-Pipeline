@@ -174,6 +174,15 @@ def cloud_consent(cfg: dict) -> dict:
     return {"cloud_processing": per, "ok": all(per.values())}
 
 
+def publication_consent(cfg: dict) -> dict:
+    """{publication: {role: bool}, ok}: both dancers must have `[consent].<role>.publication = true` (anything else,
+    "?" included, is a refusal). Gates `python -m dancecap.publish` and the intake server's send-to-headset
+    (docs/REMOTE_AND_HEADSET.md 5.1). Unlike cloud_consent, BOTH roles always count: a class always shows two dancers."""
+    c = consent(cfg)
+    per = {r: c[r]["publication"] is True for r in ROLES}
+    return {"publication": per, "ok": all(per.values())}
+
+
 def title(cfg: dict) -> str:
     ds = dancers(cfg)
     lead = (ds.get("lead") or {}).get("name") or "Leader"
