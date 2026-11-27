@@ -1,0 +1,52 @@
+{
+ "code_key": "3c1f0a9b2e7d",
+ "created": 1795010000,
+ "created_by": "classcap/1.4.0",
+ "dance": {
+  "category": "lesson",
+  "level": "intermediate"
+ },
+ "dancers": {
+  "follow": {
+   "name": "follow",
+   "stature_m": 1.65
+  },
+  "lead": {
+   "name": "lead",
+   "stature_m": 1.8
+  }
+ },
+ "deploy_id": "d20261126-120000",
+ "gpu": {
+  "count": 1,
+  "id": "NVIDIA GeForce RTX 4090"
+ },
+ "inputs": [
+  {
+   "bytes": 1234,
+   "key": "hm/jobs/other/in/IMG_0412.MOV",
+   "name": "IMG_0412.MOV",
+   "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  }
+ ],
+ "job_id": "j20261126-140501-3fa2",
+ "limits": {
+  "hard_ceil": 1795016000,
+  "max_minutes": 90,
+  "max_usd": 2.5,
+  "price_hr": 0.89
+ },
+ "options": {
+  "avatars": true,
+  "splats": true
+ },
+ "publish": {
+  "headset": "quest3",
+  "tier": "quest_10k"
+ },
+ "route": "mono",
+ "schema": "dancecap.cloudjob/1",
+ "subtitle": "optional",
+ "take": "ph-20261126-a3f2",
+ "title": "Zouk lesson"
+}

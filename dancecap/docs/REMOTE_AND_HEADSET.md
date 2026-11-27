@@ -2,6 +2,13 @@
 
 Status: **design approved for building, 2026-11-26**. The build-status table in section 9 says what exists.
 
+> **Superseded as the normal path (owner direction 2026-11-26):** *"I don't want remote execution on this PC. I want the
+> phone app to be able to handle jobs and push to headset."* ClassCap now uploads to the `hm-farm` volume, starts the
+> Runpod pod itself and serves classes to the Quest: see **`PHONE_CLOUD_JOBS.md`**. Everything below (Tailscale, the PC
+> intake server, PC-approved pod steps, PC-side pairing) is **optional and for development only**. The headset contract of
+> section 11 stays the shared contract; the phone serves the same headset routes plus `POST /v1/pair`
+> (`PHONE_CLOUD_JOBS.md` §9.7-9.9), and the Quest's `sync.json` gains an optional `servers` list for the phone.
+
 This document answers two requests from the owner:
 
 1. *"Set up Tailscale so it works away from home. I'm assuming I can advertise my phone reception of airdropped videos,
@@ -157,6 +164,9 @@ the job shows in the Pipeline Monitor, which you can watch from the phone.
 
 ### 4.3 Phase 2 (not built): direct to cloud, if your home upload line is too slow
 
+**Decided 2026-11-26:** option 2 (a Runpod S3 key on the phone), together with a ClassCap Runpod API key, bounded by the
+layers in `PHONE_CLOUD_JOBS.md` §6. The text below is the earlier analysis, kept for the record.
+
 A class is 20-40 GB. Phone -> PC uses your home *download* line (fast). If the class is then processed on Runpod, the PC
 pushes it up your home *upload* line: about 3.3 hours per 30 GB at 20 Mbit/s. Measure your upload speed first. If it
 hurts, the safe ways to skip the PC, best first:
@@ -239,6 +249,9 @@ the menu only when complete. Interrupted downloads resume.
 
 The viewer otherwise stays HTTPS-only. There is no plain-HTTP LAN path.
 
+Phone path (`PHONE_CLOUD_JOBS.md` §9.9): `sync.json` may also list `servers`, each `https://<phone-ip>:8443` with the
+phone's own token and a pinned certificate key. Still no plain-HTTP LAN path.
+
 ### 5.5 Pairing the headset (once, by USB)
 
 ```bash
@@ -312,8 +325,8 @@ The HTTP contract is in section 11.
 | ClassCap route profiles, Classes screen, Send to headset | built 2026-11-26 (unit tests + assembleDebug) |
 | Viewer `hm_classes`, ClassSync, Classes panel | built 2026-11-26 (EditMode tests + Unity compile check; not yet run on a Quest: none attached) |
 | `publish --unpublish` | built 2026-11-26 (tests). The consent re-check on headset routes was removed the same day (owner decision: consent is never a gate). |
-| Direct-to-cloud upload (R2 links or Runpod S3) | not built; phase 2 |
-| Phone auto-approved budget | not built; open decision |
+| Direct-to-cloud upload and phone-run jobs | moved to `PHONE_CLOUD_JOBS.md` (Runpod S3 + API key on the phone) |
+| Phone budget | decided: per-job and daily caps in ClassCap, enforced by the pod and the phone (`PHONE_CLOUD_JOBS.md` §6) |
 
 The main session updates this table after the builds.
 
@@ -321,7 +334,8 @@ The main session updates this table after the builds.
 
 ## 10. Your actions and open decisions
 
-**Actions (only you can do these):**
+**Actions (only you can do these):** the phone path's actions are in `PHONE_CLOUD_JOBS.md` §11. The list below is only
+for the optional PC hub.
 
 1. Install Tailscale on the PC, sign in, rename to `hm-pc`, set the operator (section 3.1).
 2. Admin console: MagicDNS on, Enable HTTPS (after the rename), no tags.
@@ -390,7 +404,8 @@ A wrong scope gives `403 {"error":{"code":"scope"}}`.
 - `POST /v1/headset/report` body `{"installed":[{"class_id","version"}],"free_bytes":int,"app_version":str}` -> `200 {}`.
   `free_bytes` is optional: leave it out when unknown (stored as null).
 
-**Headset `hm_classes/sync.json`** (written by `pair-headset --adb`):
+**Headset `hm_classes/sync.json`** (written by `pair-headset --adb`; the phone pairing adds an optional `servers` list,
+`PHONE_CLOUD_JOBS.md` §9.9):
 `{"schema":1,"headset":"quest3","urls":["https://hm-pc.<tailnet>.ts.net:8443","http://127.0.0.1:8800"],"token":"hmq_..."}`
 
 ---

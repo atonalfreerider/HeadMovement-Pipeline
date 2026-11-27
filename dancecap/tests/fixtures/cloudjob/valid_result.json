@@ -1,0 +1,16 @@
+{
+ "bytes": 812345678,
+ "capture": "Mono_Ph20261126A3f2",
+ "class_id": "ph_20261126_a3f2",
+ "job_id": "j20261126-140501-3fa2",
+ "manifest_key": "hm/shelf/classes/ph_20261126_a3f2/quest_10k/4ae5f763e6d2/manifest.json",
+ "manifest_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+ "schema": "dancecap.cloudjob.result/1",
+ "subtitle": "optional",
+ "tier": "quest_10k",
+ "title": "Zouk lesson",
+ "version": "4ae5f763e6d2",
+ "warnings": [
+  "no splats: the splat step failed (mesh avatars)"
+ ]
+}

@@ -13,6 +13,12 @@ STATE_DIR = PACKAGE_ROOT / "work" / "cloud"          # git-ignored
 CONFIG_PATH = STATE_DIR / "config.json"
 
 
+def state_dir() -> Path:
+    """State folder for cloud ledgers/caches/config: DANCECAP_CLOUD_STATE env override, else STATE_DIR."""
+    env_dir = os.environ.get("DANCECAP_CLOUD_STATE", "").strip()
+    return Path(env_dir) if env_dir else STATE_DIR
+
+
 class ProviderUnavailable(RuntimeError):
     """This provider cannot run the job right now (no runner / no stock / not signed in): the router tries the next offer."""
 
@@ -105,6 +111,7 @@ DEFAULTS: dict = {
         "status_neg_ttl_s": 60,             # an unavailable one only this long (owner may be signing in right now)
         "drive_remote": "hmdrive",          # rclone remote name of the owner's Google Drive
         "drive_root": "hm-farm",            # folder on Drive = the Colab persistent volume
+        "cli_args": [],                     # extra args passed to `colab` (e.g. ["--auth", "adc"] on headless pods)
     },
 }
 
@@ -119,7 +126,7 @@ def _merge(a: dict, b: dict) -> dict:
 def load_config(path: Path | None = None, override: dict | None = None) -> dict:
     """DEFAULTS < work/cloud/config.json < `override`; env DANCECAP_CLOUD_TIME_VALUE sets time_value_usd_per_hr."""
     cfg = copy.deepcopy(DEFAULTS)   # callers may edit their copy
-    p = Path(path) if path else CONFIG_PATH
+    p = Path(path) if path else (state_dir() / "config.json")
     if p.exists():
         try:
             cfg = _merge(cfg, json.loads(p.read_text(encoding="utf-8")))

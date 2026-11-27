@@ -1,0 +1,6 @@
+{"name": "hmjob-j20261126-140501-3fa2", "image": "runpod/pytorch:2.4.0-py3.11-cuda12.4.1-devel-ubuntu22.04", "cloud": "SECURE", "dataCenterIds": ["EU-RO-1"],
+ "gpu": {"id": "NVIDIA GeForce RTX 4090", "count": 1}, "disk": 80, "startSsh": false, "ports": [],
+ "mounts": {"network": [{"volumeId": "8ncxy247rb", "path": "/hmvol"}]},
+ "cmd": ["bash", "/hmvol/hm/bin/cloudjob_entry.sh"],
+ "env": {"HM_ROOT": "/hmvol/hm", "HM_WS": "/workspace/HeadMovement", "HM_JOB": "j20261126-140501-3fa2",
+         "HM_HARD_CEIL": "1795016000", "DANCECAP_INPOD": "1"}}

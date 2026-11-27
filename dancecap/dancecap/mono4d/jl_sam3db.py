@@ -294,8 +294,9 @@ def job(max_minutes: float = 75, chunk: int = CHUNK, reserve_min: float = 30.0, 
                    "--force-stub) on the pod. Checkpoints stay on the pod; the dancers' frames go to our own pod only "
                    "(owner consent 2026-10-19); the bundle holds a trimmed SMPL-X neutral model (owner's licence)."]}
     if video is not None:   # decode the frames the input lists (meta.json file names, in decode order) from the video
+        import shlex
         d["commands"].insert(1, {"name": "decode", "timeout_min": 10,
-                                 "cmd": f"{py} remote/cand_sam3d_body/decode_frames.py ../{video_pod} {_rel(INPUT)}/meta.json "
+                                 "cmd": f"{py} remote/cand_sam3d_body/decode_frames.py {shlex.quote('../' + video_pod)} {_rel(INPUT)}/meta.json "
                                         f"{frames_dir}"})
         d["after_download"] = [f"python -m dancecap.mono4d.jl_sam3db --take {TAKE} {c}" for c in ("import", "qa", "prior")]
         d["notes"] = [f"SAM 3D Body on the {TAKE} frames (decoded on the pod from the source video), each dancer prompted with "

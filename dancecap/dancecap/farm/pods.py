@@ -144,14 +144,18 @@ def create(name: str, *, gpu: str | None = None, cpu: str | None = None, vcpu: i
            hard_minutes: float | None = None, entry: bool = True, autostart: bool = True, kinds: str | None = None,
            max_jobs: int | None = None, idle_min: float = 5, post_grace_min: float = 15, disk_gb: int = 40,
            image: str = IMAGE, volume: bool = True, extra_env: dict | None = None, price: float | None = None,
-           wait: bool = True, start_timeout_min: float = START_TIMEOUT_MIN, owner: str | None = None) -> dict:
+           wait: bool = True, start_timeout_min: float = START_TIMEOUT_MIN, owner: str | None = None,
+           mount: str | None = None) -> dict:
     """Create ONE pod (GPU if `gpu`, else a CPU pod of flavor `cpu` with `vcpu` vCPUs), record it in the ledger the moment
     it exists, and (wait=True) return once its public ssh port answers.
+    mount: where the volume is mounted (default farm_volume.json's, /workspace); the caller sets HM_ROOT to match (extra_env).
 
     entry=True runs bootstrap/pod_entry.sh from the volume as the container command (kill switch + worker); entry=False
     keeps the image's own start (used for the very first bootstrap, before the volume has any script).
     Returns {pod_id, name, gpu, cost_per_hr, host, port, t_create, t_ssh, hard_minutes, ...}; raises PodError.
     """
+    if os.environ.get("DANCECAP_INPOD") == "1":
+        raise PodError("refusing to create a nested pod while DANCECAP_INPOD=1")
     vol = volume_info()
     hard_minutes = float(hard_minutes or minutes)
     owner = owner or os.environ.get("HM_POD_OWNER") or None      # C6 2026-10-10: a session labels its pods in the ledger without touching every caller
@@ -165,7 +169,7 @@ def create(name: str, *, gpu: str | None = None, cpu: str | None = None, vcpu: i
                 "--data-center-ids", vol["dc"], "--container-disk-in-gb", str(disk_gb), "--ports", "22/tcp",
                 "--env", json.dumps(env)]
         if volume:
-            args += ["--network-volume-id", vol["id"], "--volume-mount-path", vol.get("mount", "/workspace")]
+            args += ["--network-volume-id", vol["id"], "--volume-mount-path", mount or vol.get("mount", "/workspace")]
         if entry:
             args += ["--docker-args", ENTRY_CMD]
         created = remote._ctl(*args, timeout=240)
@@ -179,7 +183,7 @@ def create(name: str, *, gpu: str | None = None, cpu: str | None = None, vcpu: i
                 "cpuFlavorIds": [cpu or "cpu5c"], "vcpuCount": vcpu, "dataCenterIds": [vol["dc"]],
                 "containerDiskInGb": disk_gb, "ports": ["22/tcp"], "env": env}
         if volume:
-            body.update({"networkVolumeId": vol["id"], "volumeMountPath": vol.get("mount", "/workspace")})
+            body.update({"networkVolumeId": vol["id"], "volumeMountPath": mount or vol.get("mount", "/workspace")})
         if entry:
             body["dockerStartCmd"] = shlex.split(ENTRY_CMD)
         created = _create_cpu(name, body)

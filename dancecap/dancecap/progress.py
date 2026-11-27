@@ -1043,10 +1043,11 @@ def read_json(path: str | os.PathLike, retries: int = 3, wait_s: float = 0.1):
 
 def write_json_atomic(path: str | os.PathLike, obj, retries: int = 10) -> bool:
     """tmp + os.replace, retried on PermissionError (a Windows reader holding the file)."""
+    import threading
     p = Path(path)
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
-        tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")
+        tmp = p.with_name(f"{p.name}.{os.getpid()}.{threading.get_ident()}.tmp")
         tmp.write_text(json.dumps(obj, indent=1, default=str), encoding="utf-8")
         for i in range(retries):
             try:

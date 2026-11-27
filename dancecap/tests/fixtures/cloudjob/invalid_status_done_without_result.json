@@ -1,0 +1,33 @@
+{
+ "cost_usd": 0.72,
+ "eta_s": 0,
+ "gpu": "RTX 4090",
+ "gpu_count": 1,
+ "hard_ceil": 1795016000,
+ "heartbeat": 1795013000,
+ "job_id": "j20261126-140501-3fa2",
+ "log_tail": [],
+ "pod_id": "abc123xyz",
+ "price_hr": 0.89,
+ "progress": 1.0,
+ "reason": null,
+ "result": null,
+ "schema": "dancecap.cloudjob.status/1",
+ "started": 1795010100,
+ "state": "done",
+ "step": "publish",
+ "steps": [
+  {
+   "ended": 1795010110,
+   "name": "intake",
+   "started": 1795010100,
+   "state": "ok"
+  },
+  {
+   "ended": 1795010140,
+   "name": "beats",
+   "started": 1795010110,
+   "state": "ok"
+  }
+ ]
+}

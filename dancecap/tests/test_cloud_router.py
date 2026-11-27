@@ -500,3 +500,35 @@ def test_session_tries_every_feasible_offer(cfg):
     with R.session(SAM31, cfg=cfg, providers={"x": Never("x")}, echo=lambda *_: None) as s:
         assert s.offer.gpu == "gpu5"
     assert tried == [f"gpu{i}" for i in range(6)]
+
+
+def test_colab_cli_args_and_state_dir_env(cfg, tmp_path, monkeypatch):
+    monkeypatch.setenv("DANCECAP_CLOUD_STATE", str(tmp_path / "cloud_state"))
+    monkeypatch.setenv("HM_COLAB_CLI_ARGS", "--auth adc")
+    calls = []
+
+    def sh(args, timeout=60, input=None):
+        calls.append(list(args))
+        if args[0] == "colab" and "whoami" in args:
+            return subprocess.CompletedProcess(args, 0, "ok\n", "")
+        if args[0] == "colab" and "usage" in args:
+            return subprocess.CompletedProcess(args, 0, "Current balance: 150.0 compute units\n", "")
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    prov = CP.ColabProvider(cfg, sh=sh, cache_index={}, now=lambda: NOW, use_cached_status=True)
+    st = prov.status()
+    assert st["available"]
+    assert any(c[:4] == ["colab", "--auth", "adc", "whoami"] for c in calls)
+    assert any(c[:4] == ["colab", "--auth", "adc", "usage"] for c in calls)
+    assert (tmp_path / "cloud_state" / "colab_status.json").exists()
+
+
+def test_inpod_refuses_nested_pod_creation(monkeypatch):
+    from dancecap import remote
+    from dancecap.farm import pods as farm_pods
+    monkeypatch.setenv("DANCECAP_INPOD", "1")
+    with pytest.raises(RuntimeError, match="DANCECAP_INPOD=1"):
+        with remote.pod_session("nested", max_minutes=5):
+            pass
+    with pytest.raises(farm_pods.PodError, match="DANCECAP_INPOD=1"):
+        farm_pods.create("hm-farm-nested", gpu="NVIDIA GeForce RTX 4090")

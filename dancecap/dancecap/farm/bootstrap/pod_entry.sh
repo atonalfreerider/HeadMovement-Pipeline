@@ -14,19 +14,46 @@
 # HM_POST_GRACE_MIN, HM_KILL_AT, HM_HARD_CEIL, HM_POD_NAME, HM_PRICE_HR. HM_AUTOSTART=0: kill switch + ssh only (gateway).
 # Timeline of one start is written to $HM/pods/<id>/events.log (epoch seconds): entry, prepared, worker, first job.
 set -u
+# Self-delete, in this order (REST v1 is retired: runpodctl alone may call it): 1. REST v2 DELETE /pods/<id>, 2. REST v2 POST
+# /pods/<id>/action {"action":"terminate"}, 3. runpodctl. The pod-scoped key comes from the environment or PID 1's, and goes to
+# curl on stdin (never on a command line).
+hm_load_runpod_env() {
+  if [ -n "${RUNPOD_API_KEY:-}" ] && [ -n "${RUNPOD_POD_ID:-}" ]; then return 0; fi
+  [ -r /proc/1/environ ] || return 0
+  local kv k v
+  while IFS= read -r -d '' kv; do
+    k=${kv%%=*}; v=${kv#*=}
+    case "$k" in
+      RUNPOD_API_KEY) [ -z "${RUNPOD_API_KEY:-}" ] && export RUNPOD_API_KEY="$v" ;;
+      RUNPOD_POD_ID)  [ -z "${RUNPOD_POD_ID:-}" ]  && export RUNPOD_POD_ID="$v" ;;
+    esac
+  done < /proc/1/environ
+}
+hm_self_delete() {
+  hm_load_runpod_env
+  [ -n "${RUNPOD_POD_ID:-}" ] || return 1
+  local api=https://api.runpod.io/v2
+  if [ -n "${RUNPOD_API_KEY:-}" ]; then
+    printf 'Authorization: Bearer %s\n' "$RUNPOD_API_KEY" | curl -fsS -m 60 -X DELETE -H @- "$api/pods/$RUNPOD_POD_ID" && return 0
+    printf 'Authorization: Bearer %s\n' "$RUNPOD_API_KEY" | curl -fsS -m 60 -X POST -H @- -H 'Content-Type: application/json' \
+      -d '{"action":"terminate"}' "$api/pods/$RUNPOD_POD_ID/action" && return 0
+  fi
+  runpodctl pod delete "$RUNPOD_POD_ID" && return 0
+  runpodctl remove pod "$RUNPOD_POD_ID"
+}
 HM=${HM_ROOT:-/workspace/hm}
 ID=${RUNPOD_POD_ID:-local}
 PD=$HM/pods/$ID
 T_ENTRY=$(date +%s)
 
 # 0. FIRST, before anything touches the volume: a self-contained hard stop from HM_HARD_CEIL (set by pods.create). The volume-based switch
-#    below can be extended but never past this ceiling; this one needs nothing but the container's own RUNPOD_* variables and runpodctl, so
+#    below can be extended but never past this ceiling; this one needs nothing but the container's own RUNPOD_* variables, curl and runpodctl, so
 #    a missing / truncated bin/hm_killswitch.sh or a hung volume read cannot leave a pod billing for ever (review 2026-10-08).
 _hard=${HM_HARD_CEIL:-0}
 case "$_hard" in ''|*[!0-9]*) _hard=0;; esac
 if [ "$_hard" -le "$T_ENTRY" ]; then _hard=$(( T_ENTRY + 14400 )); fi   # unset or already past: 4 h from entry, never "no limit"
-( sleep $(( _hard - T_ENTRY + 30 )); runpodctl pod delete "$RUNPOD_POD_ID" || runpodctl remove pod "$RUNPOD_POD_ID"; sleep 120
-  runpodctl pod delete "$RUNPOD_POD_ID" ) > /tmp/hardstop.log 2>&1 < /dev/null &
+if [ "$_hard" -gt $(( T_ENTRY + 28800 )) ]; then _hard=$(( T_ENTRY + 28800 )); fi
+( sleep $(( _hard - T_ENTRY + 30 )); while true; do hm_self_delete && break; sleep 120; done ) > /tmp/hardstop.log 2>&1 < /dev/null &
 
 mkdir -p "$PD" 2>/dev/null
 ev() { echo "$(date +%s) $*" >> "$PD/events.log"; echo "[entry $(date -u +%T)] $*"; }
@@ -43,7 +70,7 @@ if [ -x "$HM/bin/hm_killswitch.sh" ]; then
 else
   # no volume script: the creation-time deadline (HM_KILL_AT, +100 min) as an inline timer, on top of the hard stop
   ev "WARNING: $HM/bin/hm_killswitch.sh missing; inline deadline $HM_KILL_AT only"
-  ( sleep $(( HM_KILL_AT - T_ENTRY + 30 )); runpodctl pod delete "$RUNPOD_POD_ID" || runpodctl remove pod "$RUNPOD_POD_ID" ) > /tmp/killswitch_inline.log 2>&1 < /dev/null &
+  ( sleep $(( HM_KILL_AT - T_ENTRY + 30 )); hm_self_delete ) > /tmp/killswitch_inline.log 2>&1 < /dev/null &
 fi
 
 if [ "${HM_AUTOSTART:-1}" != "1" ]; then

@@ -1,0 +1,10 @@
+{"schema": "dancecap.cloudjob/1", "job_id": "j20261126-140501-3fa2", "created": 1795010000,
+ "created_by": "classcap/1.4.0", "deploy_id": "d20261126-120000", "code_key": "c0ffee123456", "route": "mono",
+ "take": "ph-20261126-a3f2", "title": "Zouk lesson", "subtitle": "optional",
+ "inputs": [{"key": "hm/jobs/j20261126-140501-3fa2/in/IMG_0412.MOV", "name": "IMG_0412.MOV", "bytes": 1234, "sha256": "abc"}],
+ "dancers": {"lead": {"name": "lead", "stature_m": 1.80}, "follow": {"name": "follow", "stature_m": 1.65}},
+ "dance": {"level": "intermediate", "category": "lesson"},
+ "options": {"avatars": true, "splats": true},
+ "publish": {"headset": "quest3", "tier": "quest_10k"},
+ "gpu": {"id": "NVIDIA GeForce RTX 4090", "count": 1},
+ "limits": {"max_minutes": 90, "max_usd": 2.5, "price_hr": 0.89, "hard_ceil": 1795016000}}

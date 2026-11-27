@@ -32,14 +32,21 @@ enum class Tab(val route: String, val label: String, val glyph: String) {
     INBOX("inbox", "Inbox", "⇩"),
     TAKES("takes", "Takes", "☰"),
     SEND("send", "Send", "➤"),
-    UPLOADS("uploads", "Uploads", "⇅"),
+    JOBS("jobs", "Jobs", "◎"),
     CLASSES("classes", "Classes", "▣"),
-    MONITOR("monitor", "Monitor", "◎"),
-    SETTINGS("settings", "Settings", "✱"),
+    HEADSETS("headsets", "Headsets", "◫"),
+    MORE("more", "More", "✱"),
+}
+
+/** Routes reached from More (not in the bottom bar). */
+object MoreRoutes {
+    const val SETTINGS = "settings"
+    const val UPLOADS = "uploads"
+    const val MONITOR = "monitor"
 }
 
 @Composable
-fun ClassCapApp(vm: AppViewModel) {
+fun ClassCapApp(vm: AppViewModel, cloud: CloudViewModel) {
     ClassCapTheme {
         val nav = rememberNavController()
         val snack = remember { SnackbarHostState() }
@@ -47,6 +54,8 @@ fun ClassCapApp(vm: AppViewModel) {
         val busy by vm.busy.collectAsStateWithLifecycle()
         val online by vm.online.collectAsStateWithLifecycle()
         val pending by vm.pendingPair.collectAsStateWithLifecycle()
+        val cloudMsg by cloud.message.collectAsStateWithLifecycle()
+        LaunchedEffect(cloudMsg) { cloudMsg?.let { snack.showSnackbar(it); cloud.message.value = null } }
         pending?.let { p ->
             AlertDialog(
                 onDismissRequest = { vm.confirmPair(false) },
@@ -78,7 +87,7 @@ fun ClassCapApp(vm: AppViewModel) {
                 NavigationBar {
                     Tab.entries.forEach { t ->
                         NavigationBarItem(
-                            selected = current == t.route, onClick = { go(t.route) },
+                            selected = current == t.route || (t == Tab.MORE && current in setOf(MoreRoutes.SETTINGS, MoreRoutes.UPLOADS, MoreRoutes.MONITOR)), onClick = { go(t.route) },
                             icon = { Text(t.glyph) }, label = { Text(t.label, maxLines = 1, style = MaterialTheme.typography.labelSmall) },
                         )
                     }
@@ -87,7 +96,7 @@ fun ClassCapApp(vm: AppViewModel) {
         ) { pad ->
             Surface(Modifier.fillMaxSize().padding(pad)) {
                 Column {
-                    if (online == false) {
+                    if (online == false && current in setOf(MoreRoutes.UPLOADS, MoreRoutes.MONITOR)) {
                         Surface(color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
                             Text("PC offline - uploads queued", Modifier.padding(8.dp), color = MaterialTheme.colorScheme.onErrorContainer)
                         }
@@ -99,14 +108,28 @@ fun ClassCapApp(vm: AppViewModel) {
                     NavHost(nav, startDestination = Tab.INBOX.route) {
                         composable(Tab.INBOX.route) { InboxScreen(vm) { go(Tab.SEND.route) } }
                         composable(Tab.TAKES.route) { TakesScreen(vm) { go(Tab.SEND.route) } }
-                        composable(Tab.SEND.route) { SendScreen(vm) }
-                        composable(Tab.UPLOADS.route) { UploadsScreen(vm) }
-                        composable(Tab.CLASSES.route) { ClassesScreen(vm) }
-                        composable(Tab.MONITOR.route) { MonitorScreen(vm) }
-                        composable(Tab.SETTINGS.route) { SettingsScreen(vm) }
+                        composable(Tab.SEND.route) { SendScreen(vm, cloud) { go(Tab.JOBS.route) } }
+                        composable(Tab.JOBS.route) { JobsScreen(cloud) }
+                        composable(Tab.CLASSES.route) { ClassesScreen(vm, cloud) }
+                        composable(Tab.HEADSETS.route) { HeadsetsScreen(cloud) }
+                        composable(Tab.MORE.route) { MoreScreen { nav.navigate(it) } }
+                        composable(MoreRoutes.UPLOADS) { UploadsScreen(vm) }
+                        composable(MoreRoutes.MONITOR) { MonitorScreen(vm) }
+                        composable(MoreRoutes.SETTINGS) { SettingsScreen(vm, cloud) }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+fun MoreScreen(open: (String) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+        androidx.compose.material3.Button(onClick = { open(MoreRoutes.SETTINGS) }, Modifier.fillMaxWidth()) { Text("Settings (cloud keys, limits, PC)") }
+        androidx.compose.material3.OutlinedButton(onClick = { open(MoreRoutes.UPLOADS) }, Modifier.fillMaxWidth()) { Text("Uploads to the PC (dev)") }
+        androidx.compose.material3.OutlinedButton(onClick = { open(MoreRoutes.MONITOR) }, Modifier.fillMaxWidth()) { Text("PC pipeline monitor (dev)") }
+        Text("Cloud jobs run on Runpod from this phone (Jobs). The PC is only needed to deploy code releases.",
+            style = MaterialTheme.typography.bodySmall)
     }
 }

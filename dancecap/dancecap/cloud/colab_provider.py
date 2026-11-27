@@ -32,13 +32,35 @@ import time
 from pathlib import Path
 
 from . import cache as C
-from .base import STATE_DIR, CloudJob, Offer, ProviderUnavailable, transfer_minutes
+from .base import STATE_DIR, CloudJob, Offer, ProviderUnavailable, state_dir, transfer_minutes
 from .catalog import COLAB
 
 NAME = "colab"
 STATUS_FILE = STATE_DIR / "colab_status.json"
 LEDGER = STATE_DIR / "colab_ledger.json"
 RATES_FILE = STATE_DIR / "colab_rates.json"
+
+
+def _state_file(mod_val: Path, name: str, override: Path | None = None) -> Path:
+    if override is not None:
+        return Path(override)
+    return (state_dir() / name) if mod_val == STATE_DIR / name else Path(mod_val)
+
+
+def cli_args(cfg: dict | None = None) -> list[str]:
+    """Extra arguments prepended to every `colab` CLI invocation (e.g. ['--auth', 'adc'] on headless pods)."""
+    want = ((cfg or {}).get(NAME) or {}).get("cli_args")
+    if isinstance(want, str):
+        args = shlex.split(want)
+    elif isinstance(want, (list, tuple)):
+        args = [str(x) for x in want if str(x)]
+    else:
+        args = []
+    if not args and os.environ.get("HM_COLAB_CLI_ARGS"):
+        args = shlex.split(os.environ["HM_COLAB_CLI_ARGS"])
+    elif not args and os.environ.get("GOOGLE_APPLICATION_CREDENTIALS"):
+        args = ["--auth", "adc"]
+    return args
 
 
 def _default_sh(args: list[str], timeout: float = 60, input: str | None = None) -> subprocess.CompletedProcess:
@@ -80,7 +102,7 @@ def parse_usage(text: str) -> dict:
 
 
 def _append_ledger(row: dict, path: Path | None = None) -> None:
-    p = Path(path or LEDGER)
+    p = _state_file(LEDGER, "colab_ledger.json", path)
     p.parent.mkdir(parents=True, exist_ok=True)
     try:
         rows = json.loads(p.read_text(encoding="utf-8"))
@@ -92,7 +114,7 @@ def _append_ledger(row: dict, path: Path | None = None) -> None:
 
 def record_rate(accel: str, rate: float, path: Path | None = None) -> None:
     """Remember a measured units/h for an accelerator (from `colab usage` during a run): it replaces the catalog guess."""
-    p = Path(path or RATES_FILE)
+    p = _state_file(RATES_FILE, "colab_rates.json", path)
     try:
         d = json.loads(p.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -104,7 +126,7 @@ def record_rate(accel: str, rate: float, path: Path | None = None) -> None:
 
 def measured_rates(path: Path | None = None) -> dict[str, float]:
     try:
-        return {k: float(v["rate"]) for k, v in json.loads(Path(path or RATES_FILE).read_text(encoding="utf-8")).items()}
+        return {k: float(v["rate"]) for k, v in json.loads(_state_file(RATES_FILE, "colab_rates.json", path).read_text(encoding="utf-8")).items()}
     except (OSError, ValueError, KeyError, TypeError):
         return {}
 
@@ -118,9 +140,12 @@ class ColabProvider:
         self.sh = sh or _default_sh
         self._idx = cache_index
         self.now = now
-        self.status_file = status_file or STATUS_FILE
+        self.status_file = _state_file(STATUS_FILE, "colab_status.json", status_file)
         self.use_cached_status = use_cached_status
         self._status: dict | None = None
+
+    def _colab_cmd(self, b: str, *rest: str) -> list[str]:
+        return [b, *cli_args(self.cfg), *rest]
 
     # ------------------------------------------------------------------ availability
     def _cli_status(self) -> dict:
@@ -128,13 +153,13 @@ class ColabProvider:
         if not b:
             return {"ok": False, "why": "google-colab-cli not installed (uv tool install google-colab-cli)"}
         try:
-            who = self.sh([b, "whoami"], timeout=60)
+            who = self.sh(self._colab_cmd(b, "whoami"), timeout=60)
         except (OSError, subprocess.TimeoutExpired) as e:
             return {"ok": False, "why": f"colab whoami failed: {e}"}
         if who.returncode != 0:   # output (may hold the account email) is never printed or stored
             return {"ok": False, "why": "colab CLI not signed in (run `colab whoami` once and finish the OAuth paste)"}
         try:
-            us = self.sh([b, "usage"], timeout=60)
+            us = self.sh(self._colab_cmd(b, "usage"), timeout=60)
         except (OSError, subprocess.TimeoutExpired) as e:
             return {"ok": False, "why": f"colab usage failed: {e}"}
         u = parse_usage(us.stdout if us.returncode == 0 else "")
@@ -278,7 +303,7 @@ class ColabProvider:
         gpu, high_mem = COLAB[offer.gpu][0], COLAB[offer.gpu][1]
         name = f"hm-{re.sub(r'[^a-z0-9-]', '-', job.name.lower())[:24]}-{secrets.token_hex(3)}"
         before = self._usage(b).get("balance")
-        args = [b, "new", "-s", name, "--gpu", gpu] + (["--high-mem"] if high_mem else [])
+        args = self._colab_cmd(b, "new", "-s", name, "--gpu", gpu, *(["--high-mem"] if high_mem else []))
         try:
             p = self.sh(args, timeout=600)
         except (OSError, subprocess.TimeoutExpired) as e:
@@ -314,7 +339,7 @@ class ColabProvider:
     def _usage(self, b: str, timeout: float = 60) -> dict:
         """`colab usage` parsed; {} when it fails or times out (never raises)."""
         try:
-            p = self.sh([b, "usage"], timeout=timeout)
+            p = self.sh(self._colab_cmd(b, "usage"), timeout=timeout)
         except (OSError, subprocess.TimeoutExpired):
             return {}
         return parse_usage(p.stdout if p.returncode == 0 else "")
@@ -323,7 +348,7 @@ class ColabProvider:
         """`colab stop -s NAME`, retried; True once it returns 0. Never raises (runs in finally / error paths)."""
         for i in range(tries):
             try:
-                if self.sh([b, "stop", "-s", name], timeout=300).returncode == 0:
+                if self.sh(self._colab_cmd(b, "stop", "-s", name), timeout=300).returncode == 0:
                     return True
             except (OSError, subprocess.TimeoutExpired) as e:
                 print(f"[colab] stop {name} attempt {i + 1} failed: {str(e)[:120]}")
@@ -344,27 +369,56 @@ class ColabCliSession:
         exports = " ".join(f"{k}={shlex.quote(v)}" for k, v in self.env.items())
         return f"export {exports} HM_WORK={self.workdir}; mkdir -p {self.workdir}; {cmd}"
 
-    def run(self, cmd: str, check: bool = True, timeout: float | None = None, **_) -> int:
+    def _ssh_args(self, cmd: str) -> list[str]:
         ident = ssh_identity(self.prov.cfg)
-        args = [self.b, "ssh", "-s", self.name] + (["-i", ident] if ident else []) + ["--", "bash", "-lc",
-                                                                                     self._wrap(cmd)]
+        return self.prov._colab_cmd(self.b, "ssh", "-s", self.name, *(["-i", ident] if ident else []),
+                                    "--", "bash", "-lc", self._wrap(cmd))
+
+    def run(self, cmd: str, check: bool = True, timeout: float | None = None, on_line=None, log: Path | None = None, **_) -> int:
+        args = self._ssh_args(cmd)
         if self.prov.sh is _default_sh:
-            proc = subprocess.run(args, timeout=timeout)   # streams to the console
-            rc = proc.returncode
+            if on_line or log:
+                proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                lf = open(log, "a", encoding="utf-8") if log else None
+                try:
+                    for raw in proc.stdout:
+                        line = raw.rstrip("\n")
+                        if lf:
+                            lf.write(line + "\n")
+                        if on_line:
+                            on_line(line)
+                    rc = proc.wait(timeout=timeout)
+                finally:
+                    if lf:
+                        lf.close()
+            else:
+                rc = subprocess.run(args, timeout=timeout).returncode
         else:
             rc = self.prov.sh(args, timeout=timeout or 3600).returncode
         if check and rc != 0:
             raise RuntimeError(f"colab command failed ({rc}): {cmd[:200]}")
         return rc
 
+    def output(self, cmd: str, timeout: float = 300) -> str:
+        p = self.prov.sh(self._ssh_args(cmd), timeout=timeout)
+        if p.returncode != 0:
+            raise RuntimeError(f"colab output failed ({p.returncode}): {(p.stderr or '')[-200:]}")
+        return p.stdout
+
+    def feed(self, cmd: str, data: bytes, timeout: float = 120) -> str:
+        p = subprocess.run(self._ssh_args(cmd), input=data, capture_output=True, timeout=timeout)
+        if p.returncode != 0:
+            raise RuntimeError(f"colab feed failed ({p.returncode}): {p.stderr.decode('utf-8', 'replace')[-200:]}")
+        return p.stdout.decode("utf-8", "replace")
+
     def put(self, local: Path, remote: str, **_) -> None:
-        p = self.prov.sh([self.b, "upload", "-s", self.name, str(local), remote], timeout=7200)
+        p = self.prov.sh(self.prov._colab_cmd(self.b, "upload", "-s", self.name, str(local), remote), timeout=7200)
         if p.returncode != 0:
             raise RuntimeError(f"colab upload {local} failed (rc {p.returncode})")
 
     def get(self, remote: str, local: Path, **_) -> None:
         Path(local).parent.mkdir(parents=True, exist_ok=True)
-        p = self.prov.sh([self.b, "download", "-s", self.name, remote, str(local)], timeout=7200)
+        p = self.prov.sh(self.prov._colab_cmd(self.b, "download", "-s", self.name, remote, str(local)), timeout=7200)
         if p.returncode != 0:
             raise RuntimeError(f"colab download {remote} failed (rc {p.returncode})")
 

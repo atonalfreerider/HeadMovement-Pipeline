@@ -48,9 +48,9 @@ def _err(r: subprocess.CompletedProcess) -> str:
 
 
 def _run_as(script: str) -> list[str]:
-    """adb joins its trailing args with spaces into a device shell line, so the sh -c script is quoted once here;
-    the device shell unquotes it and run-as gets exactly ["sh", "-c", script]."""
-    return ["run-as", PACKAGE, "sh", "-c", shlex.quote(script)]
+    """`adb shell -T` joins trailing args into a device shell line (no PTY mangling, waits for EOF + remote exit),
+    so quoting `script` once ensures `run-as` gets `["sh", "-c", script]` cleanly."""
+    return ["shell", "-T", "run-as", PACKAGE, "sh", "-c", shlex.quote(script)]
 
 
 def devices() -> list[str]:
@@ -83,14 +83,14 @@ def pick_serial(serial: str | None = None) -> str:
 
 def push_bundle(serial: str, data: bytes) -> None:
     try:
-        r = _run([_adb(), "-s", serial, "exec-in", *_run_as(_WRITE)], data=data, timeout=60)
+        r = _run([_adb(), "-s", serial, *_run_as(_WRITE)], data=data, timeout=60)
     except AdbError:
         _remove_part(serial)
         raise
     if r.returncode != 0:
         _remove_part(serial)
         raise AdbError(f"writing the bundle failed: {_err(r)}")
-    r = _run([_adb(), "-s", serial, "exec-out", *_run_as(_STAT)], timeout=30)
+    r = _run([_adb(), "-s", serial, *_run_as(_STAT)], timeout=30)
     mode = (r.stdout or b"").decode("utf-8", "replace").strip()
     if r.returncode != 0 or mode != "600":
         raise AdbError(f"bundle mode check failed (got {mode or 'nothing'}): {_err(r)}")
@@ -99,7 +99,7 @@ def push_bundle(serial: str, data: bytes) -> None:
 def _remove_part(serial: str) -> None:
     """Best effort: a transfer that died midway must not leave a plaintext partial bundle in the app's storage."""
     try:
-        _run([_adb(), "-s", serial, "exec-out", *_run_as(_RM_PART)], timeout=20)
+        _run([_adb(), "-s", serial, *_run_as(_RM_PART)], timeout=20)
     except AdbError:
         pass
 

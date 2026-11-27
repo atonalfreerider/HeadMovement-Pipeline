@@ -1,0 +1,3 @@
+{"schema": "dancecap.cloudjob.result/1", "job_id": "j20261126-140501-3fa2", "class_id": "ph-20261126-a3f2", "version": "0123456789ab", "tier": "quest_10k",
+ "manifest_key": "hm/shelf/classes/ph-20261126-a3f2/quest_10k/0123456789ab/manifest.json", "manifest_sha256": "x",
+ "bytes": 812345678, "title": "Zouk lesson", "subtitle": "", "capture": "Mono_ph", "warnings": ["no avatars: test"]}

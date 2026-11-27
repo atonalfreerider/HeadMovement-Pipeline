@@ -1,0 +1,75 @@
+{
+ "code_key": "3c1f0a9b2e7d",
+ "created": 1795000000,
+ "data_center": "EU-RO-1",
+ "deploy_id": "d20261126-120000",
+ "disk_gb": 80,
+ "entry": [
+  "bash",
+  "/hmvol/hm/bin/cloudjob_entry.sh"
+ ],
+ "env": {
+  "main": {
+   "key": "hm/env/cloudjob-main-3c1f0a9b2e7d.tar",
+   "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  },
+  "sam3d": {
+   "key": "hm/env/cloudjob-sam3d-3c1f0a9b2e7d.tar",
+   "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  }
+ },
+ "estimate": {
+  "avatars_min": 12,
+  "chunk_s": 26.0,
+  "fixed_min": 30,
+  "gpu_min_per_video_s": 1.3,
+  "splat_min": 45
+ },
+ "gpu_allowlist": [
+  {
+   "id": "NVIDIA H100 80GB HBM3",
+   "label": "H100",
+   "max_count": 4,
+   "speed": 1.2,
+   "vram_gb": 80.0
+  },
+  {
+   "id": "NVIDIA GeForce RTX 4090",
+   "label": "RTX 4090",
+   "max_count": 4,
+   "speed": 1.0,
+   "vram_gb": 24.0
+  },
+  {
+   "id": "NVIDIA L40S",
+   "label": "L40S",
+   "max_count": 4,
+   "speed": 0.95,
+   "vram_gb": 48.0
+  },
+  {
+   "id": "NVIDIA RTX 6000 Ada Generation",
+   "label": "RTX 6000 Ada",
+   "max_count": 4,
+   "speed": 0.9,
+   "vram_gb": 48.0
+  },
+  {
+   "id": "NVIDIA RTX A6000",
+   "label": "RTX A6000",
+   "max_count": 4,
+   "speed": 0.5,
+   "vram_gb": 48.0
+  }
+ ],
+ "image": "runpod/pytorch:2.4.0-py3.11-cuda12.4.1-devel-ubuntu22.04",
+ "limits": {
+  "max_gpus": 4,
+  "max_hours": 6,
+  "max_usd_per_job": 15
+ },
+ "min_cuda": "12.4",
+ "mount": "/hmvol",
+ "schema": "dancecap.cloudjob.deploy/1",
+ "volume_id": "8ncxy247rb"
+}

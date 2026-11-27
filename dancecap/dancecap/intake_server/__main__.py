@@ -85,8 +85,32 @@ def cmd_devices(a) -> int:
 HEADSET_SYNC = "/sdcard/Android/data/com.headmovement.viewer/files/hm_classes/sync.json"
 
 
-def sync_doc(name: str, urls: list[str], token: str) -> dict:
-    return {"schema": 1, "headset": name, "urls": urls, "token": token}
+def sync_doc(name: str, urls: list[str], token: str, existing: dict | None = None) -> dict:
+    """Merge the PC pairing (urls + token) into an existing sync.json, preserving any phone `servers` entries."""
+    doc = dict(existing) if isinstance(existing, dict) else {}
+    doc.update({"schema": 1, "headset": name, "urls": urls, "token": token})
+    return doc
+
+
+def _read_existing_sync_file(path: Path) -> dict | None:
+    try:
+        if path.is_file():
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            return raw if isinstance(raw, dict) else None
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def _read_existing_sync_adb(pub, adb: str, serial: str) -> dict | None:
+    try:
+        raw = pub.adb_run(adb, serial, "shell", f"if [ -f {HEADSET_SYNC} ]; then cat {HEADSET_SYNC}; fi", timeout=30)
+        if raw and raw.strip():
+            doc = json.loads(raw)
+            return doc if isinstance(doc, dict) else None
+    except Exception:  # noqa: BLE001 - absent or unreadable sync.json: start fresh
+        pass
+    return None
 
 
 def _write_private(path: Path, doc: dict) -> None:
@@ -144,7 +168,8 @@ def cmd_pair_headset(a) -> int:
     except ValueError as e:
         print(f"pair-headset: {e}", file=sys.stderr)
         return 2
-    doc = sync_doc(a.name, list(a.url), token)
+    existing = _read_existing_sync_file(Path(a.out)) if a.out else _read_existing_sync_adb(pub, adb, a.adb)
+    doc = sync_doc(a.name, list(a.url), token, existing=existing)
     if a.out:
         _write_private(Path(a.out), doc)
         print(f"paired headset {a.name}")

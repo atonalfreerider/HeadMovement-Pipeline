@@ -1,0 +1,6 @@
+{"schema": "dancecap.cloudjob.status/1", "job_id": "j20261126-140501-3fa2", "state": "running", "reason": null,
+ "step": "fits", "steps": [{"name": "beats", "state": "ok", "started": 0, "ended": 0},
+                           {"name": "fits", "state": "running", "progress": 0.42, "eta_s": 900}],
+ "progress": 0.55, "eta_s": 1500, "pod_id": "pod1", "gpu": "RTX 4090", "gpu_count": 1, "price_hr": 0.89,
+ "started": 1795010100, "heartbeat": 1795011000, "hard_ceil": 1795016000, "cost_usd": 0.22,
+ "log_tail": ["fits: chunk 1/1", "token rpa_LEAKLEAKLEAK"], "result": null}

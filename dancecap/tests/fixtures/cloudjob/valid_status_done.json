@@ -1,0 +1,48 @@
+{
+ "cost_usd": 0.72,
+ "eta_s": 0,
+ "gpu": "RTX 4090",
+ "gpu_count": 1,
+ "hard_ceil": 1795016000,
+ "heartbeat": 1795013000,
+ "job_id": "j20261126-140501-3fa2",
+ "log_tail": [],
+ "pod_id": "abc123xyz",
+ "price_hr": 0.89,
+ "progress": 1.0,
+ "reason": null,
+ "result": {
+  "bytes": 812345678,
+  "capture": "Mono_Ph20261126A3f2",
+  "class_id": "ph_20261126_a3f2",
+  "job_id": "j20261126-140501-3fa2",
+  "manifest_key": "hm/shelf/classes/ph_20261126_a3f2/quest_10k/4ae5f763e6d2/manifest.json",
+  "manifest_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "schema": "dancecap.cloudjob.result/1",
+  "subtitle": "optional",
+  "tier": "quest_10k",
+  "title": "Zouk lesson",
+  "version": "4ae5f763e6d2",
+  "warnings": [
+   "no splats: the splat step failed (mesh avatars)"
+  ]
+ },
+ "schema": "dancecap.cloudjob.status/1",
+ "started": 1795010100,
+ "state": "done",
+ "step": "publish",
+ "steps": [
+  {
+   "ended": 1795010110,
+   "name": "intake",
+   "started": 1795010100,
+   "state": "ok"
+  },
+  {
+   "ended": 1795010140,
+   "name": "beats",
+   "started": 1795010110,
+   "state": "ok"
+  }
+ ]
+}

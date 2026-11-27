@@ -12,11 +12,39 @@
 set -u
 DL=${1:?deadline file}
 HARD=${2:-${HM_HARD_CEIL:-0}}
+case "$HARD" in ''|*[!0-9]*) HARD=0;; esac
 INIT=${HM_KILL_AT:-0}
-if [ -z "${RUNPOD_API_KEY:-}" ] || [ -z "${RUNPOD_POD_ID:-}" ]; then
-  set -a; . <(tr '\0' '\n' < /proc/1/environ | grep -E '^RUNPOD_(API_KEY|POD_ID)=' | sed -E "s/^([A-Z_]+)=(.*)$/\1='\2'/"); set +a
-fi
+case "$INIT" in ''|*[!0-9]*) INIT=0;; esac
+hm_load_runpod_env() {
+  if [ -n "${RUNPOD_API_KEY:-}" ] && [ -n "${RUNPOD_POD_ID:-}" ]; then return 0; fi
+  [ -r /proc/1/environ ] || return 0
+  local kv k v
+  while IFS= read -r -d '' kv; do
+    k=${kv%%=*}; v=${kv#*=}
+    case "$k" in
+      RUNPOD_API_KEY) [ -z "${RUNPOD_API_KEY:-}" ] && export RUNPOD_API_KEY="$v" ;;
+      RUNPOD_POD_ID)  [ -z "${RUNPOD_POD_ID:-}" ]  && export RUNPOD_POD_ID="$v" ;;
+    esac
+  done < /proc/1/environ
+}
+hm_load_runpod_env
 log() { echo "[killswitch $(date -u +%T)] $*"; }
+# Self-delete, in this order (REST v1 is retired: runpodctl alone may call it): 1. REST v2 DELETE /pods/<id>, 2. REST v2 POST
+# /pods/<id>/action {"action":"terminate"}, 3. runpodctl. The pod-scoped key comes from the environment or PID 1's, and goes to
+# curl on stdin (never on a command line).
+hm_self_delete() {
+  hm_load_runpod_env
+  [ -n "${RUNPOD_POD_ID:-}" ] || return 1
+  local api=https://api.runpod.io/v2
+  if [ -n "${RUNPOD_API_KEY:-}" ]; then
+    printf 'Authorization: Bearer %s\n' "$RUNPOD_API_KEY" | curl -fsS -m 60 -X DELETE -H @- "$api/pods/$RUNPOD_POD_ID" && return 0
+    printf 'Authorization: Bearer %s\n' "$RUNPOD_API_KEY" | curl -fsS -m 60 -X POST -H @- -H 'Content-Type: application/json' \
+      -d '{"action":"terminate"}' "$api/pods/$RUNPOD_POD_ID/action" && return 0
+  fi
+  runpodctl pod delete "$RUNPOD_POD_ID" && return 0
+  runpodctl remove pod "$RUNPOD_POD_ID"
+}
+
 log "armed: pod=${RUNPOD_POD_ID:-?} file=$DL init=$INIT hard=$HARD"
 # the deadline is read with a timeout (a hung network-volume read must not freeze the guard) and the last good value is kept locally: a
 # read that fails or returns nothing uses it, then the creation-time deadline - never "now"
@@ -30,7 +58,7 @@ while true; do
   if [ "$HARD" -gt 0 ] && [ "$dl" -gt "$HARD" ]; then dl=$HARD; fi
   if [ "$dl" -gt 0 ] && [ "$now" -ge "$dl" ]; then
     log "deadline $dl reached: deleting pod ${RUNPOD_POD_ID:-?}"
-    runpodctl pod delete "$RUNPOD_POD_ID" || runpodctl remove pod "$RUNPOD_POD_ID"
+    hm_self_delete
     sleep 120
   fi
   sleep 20

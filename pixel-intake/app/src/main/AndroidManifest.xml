@@ -12,6 +12,9 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
 
     <application
         android:allowBackup="false"
@@ -48,6 +51,22 @@
                 <data android:scheme="hmintake" android:host="pair" />
             </intent-filter>
         </activity>
+
+        <!-- headset HTTPS server + UDP discovery for paired Quests on the LAN / hotspot -->
+        <service
+            android:name=".headset.HeadsetService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
+
+        <!-- 30 s watchdog loop while cloud jobs run (jobs may run 6 h: no dataSync time cap) -->
+        <service
+            android:name=".work.JobMonitorService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Watches the owner's paid cloud GPU jobs and deletes a pod that exceeds its time or budget limit" />
+        </service>
 
         <service
             android:name="androidx.work.impl.foreground.SystemForegroundService"

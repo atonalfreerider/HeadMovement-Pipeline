@@ -20,6 +20,11 @@ analysis (DANCECAP_ANALYSIS / DANCECAP_ANALYSIS_STEP: the monitor shows its sess
     avatars     pod    LHM++ splat avatars (optional; nothing in the export reads them)
     export      local  jl_export --take --no-install (work/<take>/export/<capture>/; the Unity project is never touched)
     film        local  needs the Unity editor (another workflow owns it): skipped with that reason
+    splats      local  (phone cloud jobs) take_splatav + quest_distill on this machine's GPU -> export/<capture>/splats/<tier>/
+    publish     local  (phone cloud jobs) dancecap.publish -> the local shelf, then the volume's hm/shelf/ (cloudjob.publish_shelf)
+
+With DANCECAP_INPOD=1 (a phone cloud job, docs/PHONE_CLOUD_JOBS.md) every "pod" step runs in the pod this process runs on
+(cloudjob.inpod.run_jobs), not through `remote run`.
 
     python -m dancecap.pipeline.mono_route STEP --take TAKE [--run RUN] [--dry-run]
     python -m dancecap.pipeline.mono_route fit-build --take TAKE --cid CID        (on the fit pod)
@@ -34,6 +39,8 @@ import argparse
 import json
 import math
 import os
+import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -72,6 +79,7 @@ RTMW = (f"{PIP} rtmlib onnxruntime-gpu==1.20.2 && (python -m pip uninstall -y -q
 # onnxruntime-gpu finds CUDA / cuDNN in torch's nvidia wheels (NOTES_J3a.md 7)
 NV_LIBS = ("export LD_LIBRARY_PATH=$(python -c \"import glob, site; print(':'.join(glob.glob(site.getsitepackages()[0] + "
            "'/nvidia/*/lib')))\"):${LD_LIBRARY_PATH:-}")
+NO_VIDEO_STEPS = ("splats", "publish")   # read only the export and the avatars
 SESSION_TRIES = 3           # a session that failed for pod reasons (no pod, bootstrap, upload, ssh) is started again
 RETRY_JOB_CMDS = ("setup", "install")   # a job that failed in these commands (network installs) is retried too
 
@@ -96,7 +104,7 @@ class Ctx:
         if len(tk.sources) != 1:
             raise SystemExit(f"{take}: the monocular route needs exactly one video ({len(tk.sources)} sources)")
         self.video = Path(tk.sources[0].path)
-        if not self.video.exists():
+        if not self.video.exists() and step not in NO_VIDEO_STEPS:
             raise SystemExit(f"{take}: the video {self.video} is missing")
         self.video_pod = f"dances/{take}/{self.video.name}"          # workspace-relative on the pod
         self.video_arg = f"../{self.video_pod}"                       # from the pod commands' cwd (dancecap/)
@@ -142,6 +150,8 @@ class Ctx:
         Returns the result.json of every session that ran. Raises with the failing command's log tail."""
         names = [json.loads(p.read_text(encoding="utf-8"))["name"] for p in jobs]
         mm = max_minutes or sum(float(json.loads(p.read_text(encoding="utf-8"))["max_minutes"]) for p in jobs) + 20
+        if inpod():
+            return self._remote_inpod(jobs, names, parallel, mm)
         cost = max_cost if max_cost is not None else session_max_cost(mm)
         argv = [sys.executable, "-m", "dancecap", "remote", "run", "--jobs", ",".join(str(p) for p in jobs),
                 "--max-cost", f"{cost:.2f}", "--max-minutes", f"{mm:.0f}"] + (["--parallel"] if parallel else [])
@@ -175,6 +185,37 @@ class Ctx:
             log(f"remote: attempt {attempt} failed for pod reasons ({why['msg'][:200]}); a new session for {len(left)} job(s)")
             todo = left
         raise RuntimeError("unreachable")
+
+
+    def _remote_inpod(self, jobs: list[Path], names: list[str], parallel: bool, mm: float) -> list[dict]:
+        """DANCECAP_INPOD=1 (a phone cloud job, docs/PHONE_CLOUD_JOBS.md): the jobs run in THIS pod (cloudjob.inpod), every GPU
+        of it, one synthetic session per attempt; a failed network install is tried once more (the .done markers keep what
+        finished)."""
+        from ..cloudjob import inpod as IP
+        log(f"in-pod: {len(jobs)} job(s) {names}, max {mm:.0f} min" + (" (parallel)" if parallel else ""))
+        if self.dry_run:
+            for p in jobs:
+                log(f"  {p}")
+            return []
+        tag = {"run": self.run, "step": self.step or ""} if self.run else None
+        todo, out = list(jobs), []
+        for attempt in (1, 2):
+            res = IP.run_jobs(todo, parallel=parallel, max_minutes=mm, tag=tag, label=f"inpod-{self.step or 'step'}")
+            out += res
+            ok_jobs = {j for r in res for j, v in (r.get("jobs") or {}).items() if v.get("status") == "ok"}
+            left = [p for p, n in zip(jobs, names) if n not in ok_jobs and p in todo]
+            if not left:
+                return out
+            why = session_failure(res, 1)
+            if not why["retry"] or attempt == 2:
+                raise RuntimeError(f"in-pod run failed (session {', '.join(r['sid'] for r in res)}): {why['msg']}")
+            log(f"in-pod: attempt {attempt} failed in a network install ({why['msg'][:200]}); once more for {len(left)} job(s)")
+            todo = left
+        raise RuntimeError("unreachable")
+
+
+def inpod() -> bool:
+    return os.environ.get("DANCECAP_INPOD") == "1"
 
 
 def ws_rel(p: Path) -> str:
@@ -363,8 +404,8 @@ def camera_track_budget(frames: int) -> tuple[int, int]:
 def step_camera(ctx: Ctx) -> str:
     """Pod: the phone's per-frame rotation and focal (PTZ skeleton + track, people masked) and MoGe-2 on wide frames."""
     cw = ctx.work / "camera_work"
-    v = ctx.video_arg
-    common = f"--take {ctx.take} --video {v}"
+    v = shlex.quote(ctx.video_arg)
+    common = f"--take {shlex.quote(ctx.take)} --video {v}"
     shards, track_min = camera_track_budget(video_frame_count(ctx.video))
     job = ctx.write_job({
         "name": f"{ctx.take}_camera"[:60], "max_minutes": max(40, 20 + track_min), "needs": ["cameras"], "min_vram_gb": 24,
@@ -400,7 +441,7 @@ def people_budget(frames: int) -> dict:
 def step_people(ctx: Ctx) -> str:
     """Pod: everybody detected, the couple picked and told apart (lead / follow), SAM 2.1 masks both ways, RTMW whole body."""
     pe = ctx.work / "people"
-    common = f"--take {ctx.take} --video {ctx.video_arg}"
+    common = f"--take {shlex.quote(ctx.take)} --video {shlex.quote(ctx.video_arg)}"
     tm = people_budget(video_frame_count(ctx.video))
     job = ctx.write_job({
         "name": f"{ctx.take}_people"[:60], "max_minutes": max(50, sum(tm.values()) + 25), "needs": ["dancers"], "min_vram_gb": 24,
@@ -789,13 +830,92 @@ def step_film(ctx: Ctx) -> str:
                    "is free (the capture is in work/<take>/export/)")
 
 
+def step_splats(ctx: Ctx) -> str:
+    """Splat dancers for the headset (best effort: a failure skips the step with its reason and the class is published with
+    mesh avatars). The LHM++ avatars of the avatars step -> the viewer's full splat files (mono4d.take_splatav) in
+    export/<capture>/splats/, then the Quest set (mono4d.quest_distill fitted on THIS machine's GPU) in
+    export/<capture>/splats/<tier>/ - the only splat set publish ships (HM_PUBLISH_TIER, default quest_10k)."""
+    from .. import jl_export as JE
+    from ..mono4d import quest_distill as QD
+    tier = os.environ.get("HM_PUBLISH_TIER") or "quest_10k"
+    n = int(tier.removeprefix("quest_").removesuffix("k")) * 1000
+    cap = JE.default_capture(ctx.take)
+    exp = ctx.work / "export" / cap
+    if not (exp / "capture.json").exists():
+        raise SkipStep(f"no export of {ctx.take} yet (export/{cap}/capture.json)")
+    if not all((ctx.work / "avatar_lhmpp" / "export" / f"{r}_export.npz").exists() for r in ("lead", "follow")):
+        raise SkipStep("no LHM++ avatars with their LBS export (the avatars step was skipped or failed)")
+    full = exp / "splats"
+    if ctx.dry_run:
+        return "dry run"
+    try:
+        ctx.local(["-m", "dancecap.mono4d.take_splatav", "--take", ctx.take, "--capture", cap, "--dest", str(full)],
+                  timeout_min=20)
+        work = ctx.work / "splats_distill"
+        QD.prepare_from(exp, full, work, sizes=[n])
+        budget = float(os.environ.get("HM_SPLAT_MIN") or 35)
+        ctx.local(["-m", "dancecap.mono4d.quest_distill", "distill", "--bundle", str(work / "bundle"), "--out",
+                   str(work / "pod_out"), "--sizes", str(n), "--time-budget-min", f"{budget:g}"], timeout_min=budget + 15)
+        got = QD.collect_from(work / "pod_out", full, tier)
+    except (Exception, SystemExit) as e:  # noqa: BLE001 - best effort: publish falls back to the mesh avatars
+        shutil.rmtree(full / tier, ignore_errors=True)
+        raise SkipStep(f"splats failed ({type(e).__name__}: {str(e)[:300]}): published with mesh avatars") from None
+    if not ({"lead", "follow"} <= set(got)):
+        shutil.rmtree(full / tier, ignore_errors=True)
+        raise SkipStep(f"the distill wrote incomplete {tier} set ({got}): published with mesh avatars")
+    return f"splats: {', '.join(got)} -> export/{cap}/splats/{tier}/"
+
+
+def step_publish(ctx: Ctx) -> str:
+    """The class for the headset (dancecap.publish: the export, the auto heat film, the splat set of the tier or the mesh
+    avatars) onto the local shelf, then - in a phone cloud job (HM_JOB) - onto the volume's hm/shelf/ with result.json
+    (cloudjob.publish_shelf: blobs, manifest, entry.json, result.json, in that order)."""
+    from .. import publish as P
+    tier = os.environ.get("HM_PUBLISH_TIER") or P.DEFAULT_TIER
+    take, cap, src = P.resolve(ctx.take)
+    plan = P.build_plan(take, cap, src, tier)
+    if os.environ.get("HM_CLASS_TITLE"):
+        plan.library_entry["title"] = os.environ["HM_CLASS_TITLE"]
+        plan.library_entry["subtitle"] = os.environ.get("HM_CLASS_SUBTITLE") or ""
+    for note in plan.notes:
+        log(f"publish note: {note}")
+    if ctx.dry_run:
+        return f"dry run: {len(plan.files)} files, version {plan.version}"
+    P.to_shelf(plan, log=log)
+    msg = f"published {plan.class_id} {tier} {plan.version}: {len(plan.files)} files, {plan.bytes / 1e6:.1f} MB"
+    job = os.environ.get("HM_JOB")
+    if job:
+        from ..cloudjob import publish_shelf
+        warns = class_warnings(ctx.run, plan.notes)
+        mp = P.manifest_path(plan.class_id, tier, plan.version)
+        publish_shelf.publish(mp, P.publish_dir() / "blobs", job, title=plan.library_entry["title"],
+                              subtitle=plan.library_entry.get("subtitle") or "", warnings=warns, log=log)
+        msg += "; on the volume (hm/shelf/) with result.json"
+    return msg
+
+
+def class_warnings(run: str | None, notes: list[str]) -> list[str]:
+    """What the phone shows next to a finished class: the skipped optional steps and publish's own fall-backs."""
+    from ..cloudjob.status import scrub
+    out = []
+    if run:
+        from . import analyze
+        doc = analyze.load(run) or {}
+        for s in doc.get("steps") or []:
+            if s.get("status") == "skipped" and s["id"] not in ("film", "upload"):
+                out.append(scrub(f"{s['id']}: {' '.join(str(s.get('message') or 'skipped').split())[:200]}"))
+    out += [scrub(n) for n in notes if n.startswith("no splats")]
+    return out
+
+
 class SkipStep(Exception):
     """The step cannot run here for a stated reason: the driver marks it skipped (optional steps only)."""
 
 
 STEPS = {"beats": step_beats, "camera": step_camera, "people": step_people, "world": step_world, "sam3d_body": step_sam3d_body,
          "fits": step_fits, "post": step_post, "analyses": step_analyses, "avatars": step_avatars, "export": step_export,
-         "film": step_film}
+         "film": step_film, "splats": step_splats, "publish": step_publish}
+BEST_EFFORT_INPOD = ("avatars", "splats")   # in a phone cloud job a failure of these skips them (the class still ships)
 SKIP_RC = 3                 # the CLI's exit code for SkipStep (analyze marks the step skipped with its message)
 
 
@@ -807,9 +927,18 @@ def _json(p: Path):
 
 
 def run_step(step: str, take: str, run: str | None = None, dry_run: bool = False) -> str:
+    if step in [x.strip() for x in os.environ.get("HM_SKIP_STEPS", "").split(",") if x.strip()]:
+        raise SkipStep(f"{step} is off in the job's options")
     ctx = Ctx(take, run, step, dry_run)
     t0 = time.time()
-    msg = STEPS[step](ctx)
+    try:
+        msg = STEPS[step](ctx)
+    except SkipStep:
+        raise
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        if inpod() and step in BEST_EFFORT_INPOD:
+            raise SkipStep(f"{step} failed ({type(e).__name__}: {str(e)[:300]}); the class ships without it") from None
+        raise
     log(f"{step}: {msg} ({time.time() - t0:.0f} s)")
     return msg
 

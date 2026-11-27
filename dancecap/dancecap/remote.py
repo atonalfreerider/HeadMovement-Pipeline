@@ -84,9 +84,12 @@ class BudgetError(RuntimeError):
 
 
 def key_files() -> list[Path]:
-    """Where the API key file may be, in the order read after RUNPOD_API_KEY: DANCECAP_RUNPOD_KEY_FILE (when set), the
-    Linux PC's ~/.secrets/api-keys/runpod-key.txt, then the old Windows default ~/Desktop/runpod-key.txt."""
-    out = [Path(os.environ["DANCECAP_RUNPOD_KEY_FILE"])] if os.environ.get("DANCECAP_RUNPOD_KEY_FILE") else []
+    """Where the API key file may be, in the order read after RUNPOD_API_KEY: DANCECAP_RUNPOD_KEY_FILE /
+    RUNPOD_ACCOUNT_KEY_FILE (when set), the Linux PC's ~/.secrets/api-keys/runpod-key.txt, then ~/Desktop/runpod-key.txt."""
+    out = []
+    for k in ("DANCECAP_RUNPOD_KEY_FILE", "RUNPOD_ACCOUNT_KEY_FILE"):
+        if os.environ.get(k):
+            out.append(Path(os.environ[k]))
     return out + [Path.home() / ".secrets" / "api-keys" / "runpod-key.txt", Path.home() / "Desktop" / "runpod-key.txt"]
 
 
@@ -363,28 +366,40 @@ def effective_cap(now: float | None = None) -> dict:
     return {"cap": float(DEFAULT_CAP), "source": "remote.DEFAULT_CAP"}
 
 
+_DEFAULT_LEDGER = LEDGER
+
+
+def _ledger_path() -> Path:
+    if LEDGER != _DEFAULT_LEDGER:
+        return Path(LEDGER)
+    env_p = os.environ.get("DANCECAP_RUNPOD_LEDGER", "").strip()
+    return Path(env_p) if env_p else Path(LEDGER)
+
+
 def ledger() -> list[dict]:
     """The ledger rows. Writers replace the file atomically, but an older process (a live fit_full session started before that
     change) may still write it in place: a read that fails to parse is retried for a few seconds, and then RAISES - a budget gate
     must never read a half-written ledger as an empty one."""
+    lp = _ledger_path()
     last: Exception | None = None
     for _ in range(40):
         try:
-            return json.loads(LEDGER.read_text()) if LEDGER.exists() else []
+            return json.loads(lp.read_text()) if lp.exists() else []
         except (json.JSONDecodeError, PermissionError, OSError) as e:   # Windows: sharing violation while a writer replaces it
             last = e
             time.sleep(0.1)
-    raise RuntimeError(f"ledger {LEDGER} unreadable: {last}")
+    raise RuntimeError(f"ledger {lp} unreadable: {last}")
 
 
 def _save_ledger(rows: list[dict]) -> None:
     """Atomic: temp file in the same directory, then os.replace (retried on a Windows sharing violation)."""
-    LEDGER.parent.mkdir(parents=True, exist_ok=True)
-    tmp = LEDGER.with_name(f"{LEDGER.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    lp = _ledger_path()
+    lp.parent.mkdir(parents=True, exist_ok=True)
+    tmp = lp.with_name(f"{lp.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     tmp.write_text(json.dumps(rows, indent=1))
     for i in range(60):
         try:
-            os.replace(tmp, LEDGER)
+            os.replace(tmp, lp)
             return
         except PermissionError:
             if i == 59:
@@ -403,9 +418,10 @@ def ledger_lock(timeout: float = 60.0, stale: float = 30.0):
     session that wraps remote._record in that lock calls into this one inside it.)"""
     with _LEDGER_MUTEX:
         depth = getattr(_LEDGER_DEPTH, "n", 0)
-        lock = LEDGER.parent / "ledger.rw.lock"
+        lp = _ledger_path()
+        lock = lp.parent / "ledger.rw.lock"
         if depth == 0:
-            LEDGER.parent.mkdir(parents=True, exist_ok=True)
+            lp.parent.mkdir(parents=True, exist_ok=True)
             t_end = time.time() + timeout
             while True:
                 try:
@@ -1081,6 +1097,8 @@ def pod_session(name: str, max_minutes: float, gpus: list[str] | None = None, im
     volume: {id, dc, mount} = try each GPU type / CPU flavor first in that data center with the network volume mounted
     (VOL_CLOUD options, skipped at once without stock there); the yielded Pod's `volume` says whether it got it.
     """
+    if os.environ.get("DANCECAP_INPOD") == "1":
+        raise RuntimeError("refusing to create a nested pod while DANCECAP_INPOD=1")
     ensure_ssh_key()
     last_err = None
     pod = None
@@ -1305,10 +1323,12 @@ def arm_killswitch(p: "Pod", max_minutes: float) -> dict:
     # optional step still fits (mamma_chunks gate --fallback full)
     ks = (f"echo $(( $(date +%s) + {secs} )) > /workspace/.dancecap_kill_at; "
           r"set -a; . <(tr '\0' '\n' < /proc/1/environ | grep -E '^RUNPOD_(API_KEY|POD_ID)='); set +a; "
-          f"sleep {secs}; runpodctl pod delete $RUNPOD_POD_ID || runpodctl remove pod $RUNPOD_POD_ID || "
-          # an image's runpodctl 2.x calls the retired REST v1 for `pod delete`: REST v2 directly, the key on stdin (not argv)
-          "printf 'Authorization: Bearer %s\\n' \"$RUNPOD_API_KEY\" | curl -fsS -m 60 -X DELETE -H @- "
-          f"{REST}/pods/$RUNPOD_POD_ID")
+          # REST v2 first (an image's runpodctl 2.x calls the retired REST v1 for `pod delete`), the key on stdin (not argv):
+          # DELETE /pods/<id>, then POST /pods/<id>/action terminate, then runpodctl (docs/PHONE_CLOUD_JOBS.md 9, kill order)
+          f"sleep {secs}; printf 'Authorization: Bearer %s\\n' \"$RUNPOD_API_KEY\" | curl -fsS -m 60 -X DELETE -H @- "
+          f"{REST}/pods/$RUNPOD_POD_ID || printf 'Authorization: Bearer %s\\n' \"$RUNPOD_API_KEY\" | curl -fsS -m 60 -X POST "
+          f"-H @- -H 'Content-Type: application/json' -d '{{\"action\":\"terminate\"}}' {REST}/pods/$RUNPOD_POD_ID/action || "
+          "runpodctl pod delete $RUNPOD_POD_ID || runpodctl remove pod $RUNPOD_POD_ID")
     p.run(f"nohup bash -c {shlex.quote(ks)} >/tmp/killswitch.log 2>&1 < /dev/null &", check=False, timeout=60)
     try:
         out = p.output(f"sleep 1; pgrep -a -x sleep | grep -q ' {secs}$' && echo timer=1 || echo timer=0; "

@@ -37,7 +37,7 @@ private fun usbError(u: String): String? =
     if (u.isBlank()) "required" else runCatching { Pairing.checkBaseUrl(u.trim()) }.exceptionOrNull()?.message
 
 @Composable
-fun SettingsScreen(vm: AppViewModel) {
+fun SettingsScreen(vm: AppViewModel, cloud: CloudViewModel) {
     val state by vm.state.collectAsStateWithLifecycle()
     val pair by vm.pairStatus.collectAsStateWithLifecycle()
     val route by vm.intakeRoute.collectAsStateWithLifecycle()
@@ -60,6 +60,9 @@ fun SettingsScreen(vm: AppViewModel) {
     val valid = listOf(errUsbIntake, errUsbMonitor, errRIntake, errRMonitor).all { it == null }
 
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        CloudSettingsSection(cloud)
+        HorizontalDivider()
+        Text("PC (optional, development)", style = MaterialTheme.typography.titleSmall)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Pairing: $pair", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
             RouteChip(route)

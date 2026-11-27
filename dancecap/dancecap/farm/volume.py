@@ -506,7 +506,8 @@ def sync_code(link: Link, *, make_current: bool = True) -> dict:
     bin/ (pod scripts) and write code/<key>.json. Returns the code info (git sha, dirty flag, bundle sha256)."""
     bundle, info = build_code_bundle()
     r = link.push_file(bundle, f"code/{info['key']}.tar.gz")
-    scripts = [(BOOTSTRAP_DIR / n, f"bin/{n}") for n in ("hm_killswitch.sh", "pod_entry.sh", "pod_prepare.sh", "hm_env.sh", "manifest.py", "import_check.py")]
+    scripts = [(BOOTSTRAP_DIR / n, f"bin/{n}") for n in ("hm_killswitch.sh", "pod_entry.sh", "pod_prepare.sh", "hm_env.sh", "manifest.py", "import_check.py",
+                                                            "cloudjob_entry.sh", "orch_entry.sh")]
     tmp = PACKAGE_ROOT / "work" / "farm" / "bin"
     tmp.mkdir(parents=True, exist_ok=True)
     staged = []

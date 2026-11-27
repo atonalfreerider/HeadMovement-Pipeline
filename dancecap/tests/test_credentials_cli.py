@@ -75,10 +75,10 @@ def test_provision_pushes_bundle_through_stdin(tmp_path, caplog):
     assert_clean(flat)
     assert calls[0] == ["devices"]
     push = calls[1]
-    assert push[:6] == ["-s", "PIXEL123", "exec-in", "run-as", "dev.hm.intake", "sh"]
-    assert push[6] == "-c" and "umask 077" in push[7] and "bundle.json.part" in push[7]
-    assert push[7].startswith("'") and push[7].endswith("'")  # one device-shell word
-    assert calls[2][2] == "exec-out" and "stat -c %a" in calls[2][-1]
+    assert push[:7] == ["-s", "PIXEL123", "shell", "-T", "run-as", "dev.hm.intake", "sh"]
+    assert push[7] == "-c" and "umask 077" in push[8] and "bundle.json.part" in push[8]
+    assert push[8].startswith("'") and push[8].endswith("'")  # one device-shell word
+    assert calls[2][2:4] == ["shell", "-T"] and "stat -c %a" in calls[2][-1]
     assert calls[3][2:] == ["shell", "am", "start", "-n", "dev.hm.intake/.MainActivity"]
     data = (Path(env["FAKE_ADB_DIR"]) / "stdin.bin").read_bytes()
     d = B.from_bytes(data)  # intact: validates every fingerprint
@@ -92,7 +92,7 @@ def test_provision_only_and_no_launch(tmp_path):
     assert r.returncode == 0, r.stderr
     d = B.from_bytes((Path(env["FAKE_ADB_DIR"]) / "stdin.bin").read_bytes())
     assert [s["name"] for s in d["secrets"]] == ["hf_token", "colab_oauth"]
-    assert all(c[2] != "shell" for c in adb_calls(env)[1:])
+    assert all("am" not in c for c in adb_calls(env)[1:])
 
 
 def test_multi_device_needs_serial(tmp_path):

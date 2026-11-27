@@ -1008,12 +1008,16 @@ def watch_script(globs: list[str], every_s: int = 3, root: str = POD_WS) -> str:
     pats = " ".join(f"{root}/{g}" for g in globs)   # unquoted on purpose: the shell expands the globs
     # Ubuntu's awk is mawk, which reads a pipe in whole blocks: without -W interactive the 2026-10-21 live probe got every
     # relayed line in one burst when the command ended (gawk, e.g. Git Bash's, reads lines as they come)
-    return (f"_wm=$(mktemp); ( A=awk; awk -W version 2>&1 | grep -qi mawk && A='awk -W interactive'; seen=' '; "
+    return (f"_wm=$(mktemp); ( _sp=''; trap 'kill $_sp $(cat \"$_wm.pids\" 2>/dev/null) 2>/dev/null; "
+            f"rm -f \"$_wm\" \"$_wm.pids\"; exit 0' TERM INT; "
+            f"A=awk; awk -W version 2>&1 | grep -qi mawk && A='awk -W interactive'; seen=' '; "
             f"while kill -0 $$ 2>/dev/null; do for f in {pats}; do "
             f"case \"$seen\" in *\" $f \"*) continue;; esac; [ -f \"$f\" ] && [ \"$f\" -nt \"$_wm\" ] || continue; "
-            f"seen=\"$seen$f \"; ( tail -n +1 -F --pid=$$ \"$f\" 2>/dev/null | "
-            f"$A -v p=\"[watch $(basename \"$f\")] \" {shlex.quote(_WATCH_AWK)} ) & done; sleep {every_s}; done; "
-            f"rm -f \"$_wm\" ) & ")
+            f"seen=\"$seen$f \"; ( {{ tail -n +1 -F --pid=$$ \"$f\" 2>/dev/null & echo $! >> \"$_wm.pids\"; wait; }} | "
+            f"$A -v p=\"[watch $(basename \"$f\")] \" {shlex.quote(_WATCH_AWK)} ) & done; "
+            f"sleep {every_s} >/dev/null 2>&1 & _sp=$!; wait $_sp 2>/dev/null; done; "
+            f"kill $(cat \"$_wm.pids\" 2>/dev/null) 2>/dev/null; rm -f \"$_wm\" \"$_wm.pids\" ) & _wp=$!; "
+            f"trap 'kill \"$_wp\" 2>/dev/null; wait \"$_wp\" 2>/dev/null; rm -f \"$_wm\" \"$_wm.pids\"' EXIT; ")
 
 
 def command_script(job: JobSpec, cmd: Command, log_rel: str) -> str:
@@ -1022,14 +1026,16 @@ def command_script(job: JobSpec, cmd: Command, log_rel: str) -> str:
     envs = " ".join(f"{k}={shlex.quote(str(v))}" for k, v in {"DANCECAP_POD": "1", "PYTHONUNBUFFERED": "1",
                                                                 **_progress_env(job, cmd, log_rel), **job.env}.items())
     secs = int(cmd.timeout_min * 60)
+    ws = watch_script(watch_globs(job, cmd))
+    stop_w = '[ -n "${_wp:-}" ] && { kill "$_wp" 2>/dev/null; wait "$_wp" 2>/dev/null; }; ' if ws else ""
     return (f"mkdir -p {logd}; if [ -f {logd}/{cmd.name}.done ]; then echo '[pod-runner] {job.name}/{cmd.name} "
             f"already done'; exit 0; fi; cd {POD_WS}/{job.cwd} || exit 97; export {envs}; {secret_exports(job)}set -o pipefail; "
-            f"{watch_script(watch_globs(job, cmd))}"
+            f"{ws}"
             f"echo \"[pod-runner] $(date -u +%FT%TZ) start {job.name}/{cmd.name}\" | tee -a {logd}/{cmd.name}.log; "
             f"timeout --kill-after=30 {secs} bash -c {shlex.quote(cmd.cmd)} 2>&1 | tee -a {logd}/{cmd.name}.log; "
             f"rc=${{PIPESTATUS[0]}}; echo $rc > {logd}/{cmd.name}.rc; "
             f"echo \"[pod-runner] $(date -u +%FT%TZ) end {job.name}/{cmd.name} rc=$rc\" | tee -a {logd}/{cmd.name}.log; "
-            f"[ $rc -eq 0 ] && date +%s > {logd}/{cmd.name}.done; exit $rc")
+            f"[ $rc -eq 0 ] && date +%s > {logd}/{cmd.name}.done; {stop_w}exit $rc")
 
 
 def _progress_env(job: JobSpec, cmd: Command, log_rel: str) -> dict:
@@ -1257,6 +1263,13 @@ class FrameProgress:
         except Exception:  # noqa: BLE001
             pass
 
+    def _frames_lock(self):
+        import threading
+        lk = getattr(self.ses, "_frames_lock", None)
+        if lk is None:
+            lk = self.ses._frames_lock = threading.RLock()
+        return lk
+
     def _write(self, now: float, force: bool = False) -> None:
         if self.entry is None or (not force and now - self.last_write < self.WRITE_MIN_S):
             return
@@ -1264,10 +1277,11 @@ class FrameProgress:
         try:
             from . import progress
             p = self.ses.dir / "progress" / FRAMES_FILE
-            doc = self._doc()
-            doc.update(v=1, sid=self.ses.sid, gpu=self.gpu, updated=round(now, 1))
-            doc.setdefault("jobs", {})[self.key] = self.entry
-            progress.write_json_atomic(p, doc)
+            with self._frames_lock():
+                doc = self._doc()
+                doc.update(v=1, sid=self.ses.sid, gpu=self.gpu, updated=round(now, 1))
+                doc.setdefault("jobs", {})[self.key] = self.entry
+                progress.write_json_atomic(p, doc)
         except Exception:  # noqa: BLE001
             pass
 
@@ -1281,7 +1295,8 @@ class FrameProgress:
         self.aside.clear()
         e = self.entry
         if e is None:
-            old = (self._doc().get("jobs") or {}).get(self.key)
+            with self._frames_lock():
+                old = (self._doc().get("jobs") or {}).get(self.key)
             if not (isinstance(old, dict) and old.get("state") == "running"):
                 return
             e = self.entry = old
@@ -1294,10 +1309,11 @@ class FrameProgress:
 
     def _doc(self) -> dict:
         from . import progress
-        doc = getattr(self.ses, "_frames_doc", None)
-        if doc is None:
-            doc = self.ses._frames_doc = progress.read_json(self.ses.dir / "progress" / FRAMES_FILE) or {"v": 1, "jobs": {}}
-        return doc
+        with self._frames_lock():
+            doc = getattr(self.ses, "_frames_doc", None)
+            if doc is None:
+                doc = self.ses._frames_doc = progress.read_json(self.ses.dir / "progress" / FRAMES_FILE) or {"v": 1, "jobs": {}}
+            return doc
 
 
 def end_stale_frames(ses: "Session", why: str = "the runner that counted it is gone") -> int:
@@ -1457,10 +1473,62 @@ def _retry(fn, tries: int = 3, wait_s: float = 10, what: str = "step"):
             time.sleep(wait_s)
 
 
+def _router_pod_session(label: str, *, jobs: list[JobSpec], max_minutes: float, max_cost: float | None,
+                        need_vram_gb: float, input_gb: float = 0.0):
+    """Adapt dancecap.cloud.router.session (Colab G4/A100/L4 first, Runpod GPU fallback; max_cc=9.0 until a cu128
+    Blackwell env exists) to the pod context manager interface expected by run_session()."""
+    import contextlib
+    from .cloud import CloudJob, router
+
+    class _ColabPodAdapter:
+        def __init__(self, sess, offer):
+            self._sess = sess
+            self.id = sess.name
+            self.gpu = f"colab:{offer.gpu}"
+            self.cost_per_hr = 0.0
+            self.host = "colab"
+            self.port = None
+            self.cpu = False
+            self.volume = None
+            self.machine = None
+            self.killswitch = {"armed": True, "provider": "colab"}
+            self.choice = {"provider": "colab", "gpu": offer.gpu, "units": offer.units}
+
+        def run(self, cmd: str, check: bool = True, timeout: float | None = None, **kw) -> int:
+            return self._sess.run(cmd, check=check, timeout=timeout, **kw)
+
+        def output(self, cmd: str, timeout: float = 300) -> str:
+            return self._sess.output(cmd, timeout=timeout)
+
+        def feed(self, cmd: str, data: bytes, timeout: float = 120) -> str:
+            return self._sess.feed(cmd, data, timeout=timeout)
+
+        def put(self, local: Path, remote_path: str, **kw) -> None:
+            self._sess.put(local, remote_path, **kw)
+
+        def get(self, remote_path: str, local: Path, **kw) -> None:
+            self._sess.get(remote_path, local, **kw)
+
+        def put_secret(self, name: str, value: str) -> None:
+            self._sess.put_secret(name, value)
+
+    @contextlib.contextmanager
+    def _cm():
+        cj = CloudJob(name=label, est_minutes=max(1.0, max_minutes * 0.6), min_vram_gb=need_vram_gb,
+                      min_cc=8.0, max_cc=9.0, input_gb=input_gb, max_cost=max_cost)
+        with router.session(cj) as sess:
+            if getattr(sess, "provider", None) == "runpod" and hasattr(sess, "pod"):
+                yield sess.pod
+            else:
+                yield _ColabPodAdapter(sess, sess.offer)
+
+    return _cm()
+
+
 def run_session(jobs: list[JobSpec], sid: str | None = None, label: str = "batch", max_cost: float | None = None,
                 gpus: list[str] | None = None, force: bool = False, dry_run: bool = False,
                 max_minutes: float | None = None, clouds: list[str] | None = None, cpu: bool | None = None,
-                vcpu: int | None = None) -> dict:
+                vcpu: int | None = None, session_factory=None) -> dict:
     """clouds: e.g. ["SECURE"] when the bundle holds licence-restricted files (MANO/FLAME); default remote.CLOUDS.
     cpu: run on a CPU pod (None = when every job says "cpu": true); vcpu: its vCPUs (remote.DEFAULT_VCPU)."""
     from . import remote
@@ -1561,8 +1629,17 @@ def run_session(jobs: list[JobSpec], sid: str | None = None, label: str = "batch
 
     pod_info = {}
     try:
-        with remote.pod_session(f"{label}", max_minutes=mm, gpus=gpus, max_cost=max_cost, clouds=clouds,
-                                cpu={"vcpu": vcpu} if on_cpu else None, volume=vol if served else None, **host) as pod:
+        if session_factory is not None:
+            cm = session_factory(label=label, jobs=todo, max_minutes=mm, gpus=gpus, max_cost=max_cost, clouds=clouds,
+                                 cpu={"vcpu": vcpu} if on_cpu else None, volume=vol if served else None, **host)
+        elif os.environ.get("HM_EXEC") == "router" and not on_cpu:
+            need_gb = float(ses.state.get("gpu_need_gb") or DEFAULT_VRAM_GB)
+            cm = _router_pod_session(label, jobs=todo, max_minutes=mm, max_cost=max_cost, need_vram_gb=need_gb,
+                                     input_gb=man["bytes"] / (1 << 30))
+        else:
+            cm = remote.pod_session(f"{label}", max_minutes=mm, gpus=gpus, max_cost=max_cost, clouds=clouds,
+                                    cpu={"vcpu": vcpu} if on_cpu else None, volume=vol if served else None, **host)
+        with cm as pod:
             pod_info.update({"id": pod.id, "gpu": pod.gpu, "cost_per_hr": pod.cost_per_hr, "host": pod.host,
                              "killswitch": pod.killswitch, "started": time.time()})
             if getattr(pod, "cpu", False):

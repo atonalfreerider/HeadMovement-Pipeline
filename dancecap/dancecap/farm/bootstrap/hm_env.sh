@@ -117,8 +117,11 @@ if [ ! -f "$HM/debs/.done" ]; then
 fi
 
 # pack: one sequential write to the volume, atomic, with a CURRENT pointer + sha256
-"$PY" "$WS/dancecap/dancecap/farm/bootstrap/manifest.py" env --volume "$HM" --env-dir "$ENVD" > "$HM/logs/manifest_env.log" 2>&1 \
-  || log "manifest failed (see logs/manifest_env.log)"
+# HM_NO_PACK=1 (cloudjob deploy packs its own tar): the farm's env/manifest.json describes env/CURRENT, so it is left alone
+if [ "${HM_NO_PACK:-0}" != 1 ]; then
+  "$PY" "$WS/dancecap/dancecap/farm/bootstrap/manifest.py" env --volume "$HM" --env-dir "$ENVD" > "$HM/logs/manifest_env.log" 2>&1 \
+    || log "manifest failed (see logs/manifest_env.log)"
+fi
 if [ "${HM_NO_PACK:-0}" != 1 ]; then
   bash "$HM/bin/pod_prepare.sh" pack-env || { log "pack failed"; rc=1; }
 fi

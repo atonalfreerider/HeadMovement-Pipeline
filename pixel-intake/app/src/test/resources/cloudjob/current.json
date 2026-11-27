@@ -1,0 +1,14 @@
+{"schema": "dancecap.cloudjob.deploy/1", "deploy_id": "d20261126-120000", "created": 1795000000,
+ "code_key": "c0ffee123456", "image": "runpod/pytorch:2.4.0-py3.11-cuda12.4.1-devel-ubuntu22.04",
+ "entry": ["bash", "/hmvol/hm/bin/cloudjob_entry.sh"], "mount": "/hmvol", "data_center": "EU-RO-1",
+ "volume_id": "8ncxy247rb", "disk_gb": 80, "min_cuda": "12.4",
+ "env": {"main": {"key": "hm/env/cloudjob-aa.tar", "sha256": "00"}, "sam3d": {"key": "hm/env/sam3d-bb.tar", "sha256": "11"}, "lhmpp": {"key": "hm/env/lhmpp-cc.tar", "sha256": "22"}},
+ "gpu_allowlist": [
+   {"id": "NVIDIA GeForce RTX 4090", "label": "RTX 4090", "speed": 1.0, "max_count": 4, "vram_gb": 24},
+   {"id": "NVIDIA L40S", "label": "L40S", "speed": 1.1, "max_count": 4, "vram_gb": 48},
+   {"id": "NVIDIA RTX 6000 Ada Generation", "label": "RTX 6000 Ada", "speed": 1.05, "max_count": 4, "vram_gb": 48},
+   {"id": "NVIDIA RTX A6000", "label": "RTX A6000", "speed": 0.7, "max_count": 4, "vram_gb": 48},
+   {"id": "NVIDIA H100 80GB HBM3", "label": "H100", "speed": 1.6, "max_count": 4, "vram_gb": 80},
+   {"id": "NVIDIA RTX 5090", "label": "RTX 5090", "speed": 1.3, "max_count": 4, "vram_gb": 32}],
+ "estimate": {"fixed_min": 30, "gpu_min_per_video_s": 1.3, "chunk_s": 26, "splat_min": 45, "avatars_min": 12},
+ "limits": {"max_gpus": 4, "max_hours": 6, "max_usd_per_job": 15}}

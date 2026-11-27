@@ -217,6 +217,59 @@ def prepare(lessons: list[str], sizes: list[int], n_poses: int = 32, iters: int 
     return p
 
 
+def prepare_from(capture_dir: Path, splats_dir: Path, work: Path, sizes: list[int], n_poses: int = 32, iters: int = 4000,
+                 roles: tuple = ROLES) -> Path:
+    """The generic bundle (any take, no LESSONS entry): the full avatars in `splats_dir` (take_splatav's <role>.splatav / .json)
+    and poses sampled from the capture's own motion (<capture_dir>/smplx_<role>.bin) -> <work>/bundle/ for `distill` on this
+    machine (phone cloud jobs: pipeline/mono_route splats). -> the bundle folder."""
+    capture_dir, splats_dir, work = Path(capture_dir), Path(splats_dir), Path(work)
+    cap = capture_dir.name
+    bundle = work / "bundle"
+    shutil.rmtree(bundle, ignore_errors=True)
+    (bundle / cap).mkdir(parents=True, exist_ok=True)
+    man = {"created": time.strftime("%Y-%m-%dT%H:%M:%S"), "sizes": list(sizes), "iters": iters, "dancers": []}
+    for role in roles:
+        js, sv = splats_dir / f"{role}.json", splats_dir / f"{role}.splatav"
+        if not (js.exists() and sv.exists()):
+            raise SystemExit(f"[quest_distill] {sv} is missing")
+        d = bundle / cap
+        shutil.copy2(js, d / js.name)
+        shutil.copy2(sv, d / sv.name)
+        _h, fr = read_motion(capture_dir / f"smplx_{role}.bin")
+        T = len(fr)
+        idx = np.linspace(int(T * 0.04), int(T * 0.96), n_poses).round().astype(int)
+        q = fr[idx, 3:3 + 55 * 4].reshape(n_poses, 55, 4)
+        ok = np.isfinite(q).all((1, 2)) & (np.abs(np.linalg.norm(q, axis=-1) - 1) < 1e-2).all(1)
+        if not ok.any():
+            raise SystemExit(f"[quest_distill] {cap} {role}: no usable pose in smplx_{role}.bin")
+        np.save(d / f"poses_{role}.npy", q[ok].astype(np.float32))
+        man["dancers"].append({"capture": cap, "lesson": cap, "role": role, "json": f"{cap}/{js.name}",
+                               "splatav": f"{cap}/{sv.name}", "splatav_sha256": sha256(sv), "poses": f"{cap}/poses_{role}.npy",
+                               "pose_frames": idx[ok].tolist(), "motion_frames": T})
+        log(f"{cap} {role}: {sv.stat().st_size / 1e6:.1f} MB, {int(ok.sum())} poses")
+    (bundle / "manifest.json").write_text(json.dumps(man, indent=1))
+    return bundle
+
+
+def collect_from(out: Path, splats_dir: Path, tier: str) -> list[str]:
+    """distill's <out>/<capture>/<tier>/<role>.{splatav,json} -> <splats_dir>/<tier>/ (sha256 checked against the json).
+    -> the roles copied."""
+    out, dest = Path(out), Path(splats_dir) / tier
+    got = []
+    for sv in sorted(out.glob(f"*/{tier}/*.splatav")):
+        js = sv.with_suffix(".json")
+        if not js.exists():
+            continue
+        h = json.loads(js.read_text())
+        if h.get("data_sha256") and sha256(sv) != h["data_sha256"]:
+            raise SystemExit(f"[quest_distill] {sv}: sha256 differs from its json")
+        dest.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(sv, dest / sv.name)
+        shutil.copy2(js, dest / js.name)
+        got.append(sv.stem)
+    return got
+
+
 def job_spec(work: Path | str | None = None, iters: int = 4000) -> dict:
     """The distill pod job of a run folder (work/quest_distill by default; any folder under dancecap/)."""
     work = _work(work)
@@ -637,6 +690,9 @@ def distill_one(d: Dancer, n: int, iters: int, renderer, args, seed: int = 0) ->
     t0 = time.time()
     hist = []
     B = args.batch
+    if args.deadline and time.time() > args.deadline:
+        raise RuntimeError("time budget exhausted before distill started")
+    it = -1
     for it in range(iters):
         if args.deadline and time.time() > args.deadline:
             log(f"  time budget reached at step {it}")

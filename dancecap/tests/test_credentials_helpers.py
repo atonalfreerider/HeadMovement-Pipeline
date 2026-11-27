@@ -86,9 +86,15 @@ if [ "$1" = "devices" ]; then
 fi
 [ "$1" = "-s" ] && shift 2
 case "$1" in
-  exec-in) cat > "$FAKE_ADB_DIR/stdin.bin"; [ -n "$FAKE_ADB_FAIL" ] && { echo "run-as: package not debuggable $FAKE_ADB_FAIL" >&2; exit 1; }; exit 0 ;;
-  exec-out) printf '%s\n' "${FAKE_ADB_MODE:-600}"; exit 0 ;;
-  shell) echo "Starting: Intent"; exit 0 ;;
+  shell)
+    if [ "$2" = "-T" ]; then
+      case "$*" in
+        *"cat >"*) cat > "$FAKE_ADB_DIR/stdin.bin"; [ -n "$FAKE_ADB_FAIL" ] && { echo "run-as: package not debuggable $FAKE_ADB_FAIL" >&2; exit 1; }; exit 0 ;;
+        *"stat -c"*) printf '%s\n' "${FAKE_ADB_MODE:-600}"; exit 0 ;;
+        *) exit 0 ;;
+      esac
+    fi
+    echo "Starting: Intent"; exit 0 ;;
 esac
 exit 0
 """

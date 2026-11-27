@@ -328,11 +328,27 @@ def route_plan(route: str, f: dict, opts: dict | None = None) -> list[dict]:
         if o["film"]:
             steps.append(mono("film", "Film render (needs the Unity editor: skipped here)", "local", ["export"], 0.1, 0.3,
                               optional=True, basis="the Unity editor belongs to another workflow"))
+        if o.get("cloud", inpod()):
+            # a phone cloud job (docs/PHONE_CLOUD_JOBS.md): the Quest splat set and the class on the volume's shelf, in the pod
+            avatars = ["avatars"] if any(s_["id"] == "avatars" for s_ in steps) else []
+            steps += [
+                mono("splats", "Quest splat dancers (take_splatav + quest_distill on this pod's GPU; best effort)", "local",
+                     ["export"] + avatars, 20, 45, optional=True,
+                     basis="distill budget 35 min (HM_SPLAT_MIN) + the full splat files; not measured on a mono take yet"),
+                mono("publish", "Publish the class (auto heat film) to the volume's shelf for the phone", "local",
+                     ["export", "splats"], 1, 4, basis="publish of a 20 s mono take: 19 files, 12.7 MB (dry run 2026-11-26)"),
+            ]
         return steps
     if o["film"]:
         steps.append(_step("film", "Film render (Unity, 1080p)", "local", ["export"], Dm * 1.1 + 0.5, Dm * 1.6 + 2,
                            basis="measured about 28 frames/s", price="local", optional=True))
     return steps
+
+
+def inpod() -> bool:
+    """A phone cloud job's pod (docs/PHONE_CLOUD_JOBS.md): no monitor, no heartbeat or snapshot processes, no per-step pod
+    limit parking (the pod's own watchdog holds the job's $ limit), the splats and publish steps added."""
+    return os.environ.get("DANCECAP_INPOD") == "1"
 
 
 # The multi-view route's steps without a generic executor (2026-10-22): the exact reason, shown when the run waits there
@@ -1016,13 +1032,13 @@ def run_cmd_step(run: str, doc: dict, st: dict) -> tuple[str, str]:
 
 
 def _ready(doc: dict, st: dict) -> bool | None:
-    """A pending step: True = its deps are satisfied (it can start or wait for an agent now), None = a dep failed (it is
-    blocked), False = not yet."""
+    """A pending step: True = its deps are satisfied (it can start or wait for an agent now), None = a required dep failed
+    (it is blocked), False = not yet."""
     by = {s["id"]: s for s in doc["steps"]}
     deps = [by[d] for d in st["deps"] if d in by]
-    if any(d["status"] == "failed" for d in deps):
+    if any(d["status"] == "failed" and not d.get("optional") for d in deps):
         return None
-    return all(d["status"] in DONE or (d.get("optional") and d["status"] in ("blocked",)) for d in deps)
+    return all(d["status"] in DONE or (d.get("optional") and d["status"] in ("blocked", "failed")) for d in deps)
 
 
 def _has_work(doc: dict) -> bool:
@@ -1105,6 +1121,8 @@ class Driver:
             return first
 
     def _snap(self, event_: str, label: str, final: bool = False) -> None:
+        if inpod():
+            return
         try:
             from . import snapshots
             snapshots.request(self.run, event_, label, final=final)
@@ -1152,7 +1170,8 @@ class Driver:
             print(f"[analyze] {self.run}: another driver runs (pid {drv.get('pid')}) or the run is cancelled: this one "
                   "exits", flush=True)
             return 0
-        ensure_heartbeat(self.run)
+        if not inpod():
+            ensure_heartbeat(self.run)
         if first:
             self._snap("start", "analysis started: the plan")
         while True:
@@ -1195,7 +1214,7 @@ class Driver:
                                 message=f"needs --yes (it starts {pods}): `analysis resume {self.run} --yes`")
                     changed = True
                     continue
-                left = budget_left(self.run) if st["where"] != "local" else None
+                left = budget_left(self.run) if st["where"] != "local" and not inpod() else None
                 if runnable and left is not None:
                     need = step_cost(st, st["p90_min"])
                     if left < need:
@@ -1490,10 +1509,13 @@ def cmd_analyze(argv: list[str]) -> int:
     doc["allow_pods"] = bool(a.yes)
     save(doc)
     event(doc["run"], "planned", None, f"{doc['input']['route']} route, {len(doc['steps'])} steps")
-    from . import monitor
-    monitor.ensure_running(f"analyze {doc['run']}", route=f"#/analysis/{doc['run']}")
-    print(f"[analyze] run {doc['run']}: the monitor shows it (python -m dancecap.pipeline monitor --launch); "
-          f"snapshots in work/pipeline/snapshots/{doc['run']}/", flush=True)
+    if inpod():
+        print(f"[analyze] run {doc['run']} in a phone cloud job: the phone shows it (hm/jobs/<job>/status.json)", flush=True)
+    else:
+        from . import monitor
+        monitor.ensure_running(f"analyze {doc['run']}", route=f"#/analysis/{doc['run']}")
+        print(f"[analyze] run {doc['run']}: the monitor shows it (python -m dancecap.pipeline monitor --launch); "
+              f"snapshots in work/pipeline/snapshots/{doc['run']}/", flush=True)
     if a.detach:
         return spawn_driver(doc["run"])
     return Driver(doc["run"], spec=doc["spec"], allow_pods=bool(a.yes)).loop()

@@ -24,7 +24,8 @@ t0=$(date +%s)
 el() { echo "$(( $(date +%s) - t0 ))s"; }
 nvidia-smi --query-gpu=name,memory.total,driver_version,compute_cap --format=csv,noheader || true
 CAP=$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader | head -1 | tr -d ' ')
-export TORCH_CUDA_ARCH_LIST=${CAP:-8.6}
+# LHMPP_ARCH_LIST: several archs (the phone cloud jobs' cached venv runs on 8.6 / 8.9 / 9.0 cards: cloudjob deploy)
+export TORCH_CUDA_ARCH_LIST=${LHMPP_ARCH_LIST:-${CAP:-8.6}}
 _cpus=$(nproc)
 if [ -r /sys/fs/cgroup/cpu.max ] && read -r _q _p < /sys/fs/cgroup/cpu.max && [ "$_q" != max ]; then _cpus=$(( (_q + _p - 1) / _p )); fi
 export MAX_JOBS=$(( _cpus > 16 ? 16 : (_cpus < 2 ? 2 : _cpus) ))

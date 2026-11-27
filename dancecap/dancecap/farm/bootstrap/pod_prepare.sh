@@ -5,7 +5,9 @@
 #   pod_prepare.sh pack-env                         pack /opt/hm/env -> $HM/env/env-<id>.tar (+ CURRENT), used by hm_env.sh
 #
 #   env    $HM/env/CURRENT (tar name + sha256) -> /opt/hm/env, skipped when the local copy has the same id
+#          (HM_ENV_TAR / HM_ENV_SHA pin another tar of $HM/env/, checked against its .sha256 sidecar)
 #   code   $HM/code/CURRENT (key) -> $HM/code/<key>.tar.gz -> /opt/hm/ws/{dancecap,mamma-turing}   (a few seconds)
+#          (HM_CODE_KEY pins another key)
 #   libs   cached .debs (EGL/GL for pyrender, ffmpeg 4.4, pigz) via dpkg; apt-get as the fallback
 #   links  /opt/hm/ws/mamma/data -> $HM/models/mamma_data, /opt/hm/ws/smplx -> $HM/models/smplx,
 #          dancecap/weights -> $HM/weights/dancecap, dancecap/work -> /opt/hm/work (local scratch)
@@ -18,9 +20,23 @@ log() { echo "[prepare $(date -u +%T)] $*"; }
 ENV_ID_FILE=$ENVD/.pack_id
 
 unpack_env() {
-  [ -f "$HM/env/CURRENT" ] || { log "env: no $HM/env/CURRENT (run hm_env.sh)"; return 1; }
-  read -r name sha < "$HM/env/CURRENT"
-  if [ -x "$ENVD/bin/python" ] && [ "$(cat "$ENV_ID_FILE" 2>/dev/null)" = "$sha" ]; then log "env: local copy is current ($name)"; return 0; fi
+  local name sha
+  if [ -n "${HM_ENV_TAR:-}" ]; then          # pinned (cloudjob_entry.sh: the job's deploy), not env/CURRENT
+    name=$HM_ENV_TAR; sha=${HM_ENV_SHA:-}
+    case "$name" in *..*|*/*|'') log "env: invalid HM_ENV_TAR $name"; return 1;; esac
+    if [ -n "$sha" ]; then
+      [ -f "$HM/env/$name.sha256" ] || { log "env: missing $name.sha256 for pinned sha"; return 1; }
+      if [ "$(cut -d' ' -f1 < "$HM/env/$name.sha256")" != "$sha" ]; then
+        log "env: $name.sha256 does not match the pin"; return 1
+      fi
+    fi
+  else
+    [ -f "$HM/env/CURRENT" ] || { log "env: no $HM/env/CURRENT (run hm_env.sh)"; return 1; }
+    read -r name sha < "$HM/env/CURRENT"
+    case "$name" in *..*|*/*|'') log "env: invalid CURRENT name $name"; return 1;; esac
+  fi
+  [ -f "$HM/env/$name" ] || { log "env: no $HM/env/$name"; return 1; }
+  if [ -n "$sha" ] && [ -x "$ENVD/bin/python" ] && [ "$(cat "$ENV_ID_FILE" 2>/dev/null)" = "$sha" ]; then log "env: local copy is current ($name)"; return 0; fi
   local t0=$(date +%s)
   rm -rf "$ENVD"; mkdir -p "$LOCAL"
   tar -xf "$HM/env/$name" -C "$LOCAL" || { log "env: extract failed"; return 1; }
@@ -44,8 +60,14 @@ pack_env() {
 }
 
 unpack_code() {
-  [ -f "$HM/code/CURRENT" ] || { log "code: no $HM/code/CURRENT"; return 1; }
-  local key; key=$(cat "$HM/code/CURRENT")
+  local key
+  if [ -n "${HM_CODE_KEY:-}" ]; then key=$HM_CODE_KEY            # pinned (cloudjob_entry.sh), not code/CURRENT
+  else
+    [ -f "$HM/code/CURRENT" ] || { log "code: no $HM/code/CURRENT"; return 1; }
+    key=$(cat "$HM/code/CURRENT")
+  fi
+  case "$key" in *..*|*/*|'') log "code: invalid code key $key"; return 1;; esac
+  [ -f "$HM/code/$key.tar.gz" ] || { log "code: no $HM/code/$key.tar.gz"; return 1; }
   if [ "$(cat "$WS/.code_key" 2>/dev/null)" = "$key" ]; then log "code: $key already unpacked"; return 0; fi
   local t0=$(date +%s)
   mkdir -p "$WS"
@@ -65,6 +87,7 @@ libs() {
     (apt-get update -qq && apt-get install -y -qq --no-install-recommends libgl1 libegl1 libgles2 libglib2.0-0 libgomp1 \
        libxrender1 pigz ffmpeg > /dev/null) > /tmp/apt.log 2>&1 || log "libs: apt-get failed"
   fi
+  if need; then log "libs: still missing required system libraries"; return 1; fi
   log "libs: ready in $(( $(date +%s) - t0 )) s"
 }
 
@@ -83,7 +106,7 @@ for s in "${steps[@]}"; do
   case "$s" in
     env) unpack_env || rc=1;;
     code) unpack_code || rc=1;;
-    libs) libs;;
+    libs) libs || rc=1;;
     links) links;;
     pack-env) pack_env || rc=1;;
     *) log "unknown step $s"; rc=2;;

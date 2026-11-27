@@ -93,3 +93,18 @@ because `android.jar` hides them from the unit-test compile classpath.
 MediaStore Quick Share folder query and partial-access banner, Keystore token wrapping,
 WorkManager foreground service/notification/Pause, reboot resume, WebView Monitor,
 `createDeleteRequest`, thumbnails and the Quick Share settings intent.
+
+## Cloud jobs and headset server (PHONE_CLOUD_JOBS.md §9)
+
+- `cloud/`: `CloudSecrets` (Runpod API key + S3 key/secret, AndroidKeyStore AES/GCM, last 4 shown, `Redact` masks them
+  everywhere), `SigV4` + `S3Client` (path-style Runpod S3, prefix guard, multipart 64 MB with ListParts resume, Range
+  GET resume, ~10 retries), `RunpodClient` (REST v2 pods/billing/catalog), `Planner` / `Gates` / `Watchdog` (pure),
+  `JobEngine` (upload -> spec.json -> gates -> create per allowlisted GPU -> pod.json; poll, cancel, retry, sweep),
+  `JobRepo` (`files/cloud_jobs.json`; the multipart upload id + ETags live in the job record).
+- `work/CloudWorkers.kt`: `CloudSubmitWorker` (upload + create), `JobMonitorService` (30 s loop, specialUse FGS),
+  `CloudWatchWorker` (every 15 min, also sweeps orphan `hmjob-*` pods), `ShelfDownloadWorker`.
+- `shelf/`: `LocalShelf` (`files/shelf/`, same layout as `hm/shelf/`) and `ShelfMirror` (sha-verified, resumable).
+- `headset/`: `HeadsetService` (connectedDevice FGS) running `MiniHttpServer` on TLS :8443 with the §9.7 routes
+  (`HeadsetApi`), pairing (`PairingWindow`, `HeadsetRegistry`, tokens stored as SHA-256), UDP 8801 discovery, and the
+  EC P-256 certificate from AndroidKeyStore (`PhoneTls`; software PKCS12 fallback if the keystore key is refused).
+- Debug builds can point S3/Runpod at local fakes (Settings -> Cloud -> Debug build) through `adb reverse`.

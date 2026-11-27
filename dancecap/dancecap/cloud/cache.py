@@ -18,7 +18,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from .base import STATE_DIR
+from .base import STATE_DIR, state_dir
 
 INDEX = STATE_DIR / "cache_index.json"
 CACHE_SH = Path(__file__).resolve().parents[2] / "remote" / "cloud" / "cache.sh"
@@ -26,8 +26,14 @@ RUNPOD_ROOT = "hm/cache"     # under the volume mount
 COLAB_LOCAL = "/content/hmcache"
 
 
+def _index_path(path: Path | None = None) -> Path:
+    if path is not None:
+        return Path(path)
+    return state_dir() / "cache_index.json" if INDEX == STATE_DIR / "cache_index.json" else Path(INDEX)
+
+
 def load_index(path: Path | None = None) -> dict:
-    p = path or INDEX
+    p = _index_path(path)
     try:
         return json.loads(Path(p).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -35,7 +41,7 @@ def load_index(path: Path | None = None) -> dict:
 
 
 def save_index(idx: dict, path: Path | None = None) -> None:
-    p = Path(path or INDEX)
+    p = _index_path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_suffix(".tmp")
     tmp.write_text(json.dumps(idx, indent=1, sort_keys=True), encoding="utf-8")

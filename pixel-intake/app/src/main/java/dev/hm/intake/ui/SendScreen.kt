@@ -40,7 +40,7 @@ import dev.hm.intake.model.BatchState
 import kotlinx.coroutines.delay
 
 @Composable
-fun SendScreen(vm: AppViewModel) {
+fun SendScreen(vm: AppViewModel, cloud: CloudViewModel, onJobs: () -> Unit = {}) {
     val state by vm.state.collectAsStateWithLifecycle()
     val sel by vm.selectedBatch.collectAsStateWithLifecycle()
     val batches = state.batches.values.sortedByDescending { it.createdMs }
@@ -56,12 +56,13 @@ fun SendScreen(vm: AppViewModel) {
                     label = { Text((x.take ?: x.form.take).takeLast(14), maxLines = 1) })
             }
         }
-        if (b.state == BatchState.DRAFT) DraftForm(vm, b) else SentStatus(vm, b)
+        if (b.state == BatchState.DRAFT) DraftForm(vm, b, cloud, onJobs) else SentStatus(vm, b)
+        CloudJobsOf(cloud, b.batchId, onJobs)
     }
 }
 
 @Composable
-private fun DraftForm(vm: AppViewModel, b: Batch) {
+private fun DraftForm(vm: AppViewModel, b: Batch, cloud: CloudViewModel, onJobs: () -> Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
     val f = b.form
     val clips = b.clipIds.mapNotNull { state.clips[it] }
@@ -101,8 +102,9 @@ private fun DraftForm(vm: AppViewModel, b: Batch) {
         Switch(f.wifiOnly, { v -> upd { it.copy(wifiOnly = v) } })
     }
     problems.forEach { Text("${it.field}: ${it.message}", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+    RunInCloud(cloud, b, clips.map { it.id to it.displayName }, FormRules.canSend(f, clips.size, clips.sumOf { it.size }), onJobs)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(enabled = FormRules.canSend(f, clips.size, clips.sumOf { it.size }), onClick = { vm.send(b.batchId) }) { Text("Send to pipeline") }
+        OutlinedButton(enabled = FormRules.canSend(f, clips.size, clips.sumOf { it.size }), onClick = { vm.send(b.batchId) }) { Text("Send to PC (dev)") }
         OutlinedButton(onClick = { vm.discardDraft(b.batchId); vm.selectedBatch.value = null }) { Text("Discard") }
     }
 }
@@ -160,5 +162,75 @@ private fun SentStatus(vm: AppViewModel, b: Batch) {
             },
             dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } },
         )
+    }
+}
+
+/** "Run in cloud": pick the one video (mono), see the estimate, confirm. Nothing is spent before the confirm. */
+@Composable
+private fun RunInCloud(cloud: CloudViewModel, b: Batch, clips: List<Pair<String, String>>, formOk: Boolean, onJobs: () -> Unit) {
+    val keys by cloud.keys.collectAsStateWithLifecycle()
+    val plan by cloud.planUi.collectAsStateWithLifecycle()
+    var pick by remember { mutableStateOf(false) }
+    Button(enabled = formOk && keys.checked && clips.isNotEmpty(), onClick = {
+        if (clips.size == 1) cloud.plan(b.batchId, clips[0].first, false) else pick = true
+    }) { Text("Run in cloud") }
+    if (!keys.checked) Text("Run in cloud needs the cloud keys checked (More -> Settings -> Cloud).", style = MaterialTheme.typography.bodySmall)
+    else if (clips.size > 1) Text("Several videos: the cloud runs one of them, mono (one view). Multi-view is not automatic yet.", style = MaterialTheme.typography.bodySmall)
+    if (pick) AlertDialog(
+        onDismissRequest = { pick = false },
+        title = { Text("Which video? (mono, one view)") },
+        text = {
+            Column {
+                clips.forEach { (id, name) -> TextButton(onClick = { pick = false; cloud.plan(b.batchId, id, true) }) { Text(name) } }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = { pick = false }) { Text("Cancel") } },
+    )
+    val p = plan
+    if (p != null && p.batchId == b.batchId) PlanDialog(cloud, p, onJobs)
+}
+
+@Composable
+private fun PlanDialog(cloud: CloudViewModel, p: CloudViewModel.PlanUi, onJobs: () -> Unit) {
+    var title by remember(p.clipId) { mutableStateOf(p.title) }
+    val best = p.plan?.best
+    val (_, reqProblems) = remember(p, title) { cloud.requestFor(p.batchId, p.clipId, title) }
+    val canRun = !p.loading && best != null && p.problems.isEmpty() && reqProblems.isEmpty()
+    AlertDialog(
+        onDismissRequest = { cloud.closePlan() },
+        title = { Text(if (p.mono) "Run in cloud: mono (one view)" else "Run in cloud") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("${p.clipName} · ${fmtDur((p.durationS * 1000).toLong())}", style = MaterialTheme.typography.bodySmall)
+                if (p.loading) { Text(p.status.ifEmpty { "planning…" }); androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                p.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Class title") })
+                if (best != null) {
+                    Text("${best.count}x ${best.gpu.label} (${p.plan!!.chunks} chunk(s) of ≤${p.deploy?.estimate?.chunkS?.toInt() ?: 26} s)", style = MaterialTheme.typography.titleSmall)
+                    Text("about %.0f min, about $%.2f ($%.2f/h)".format(best.estMinutes, best.estUsd, best.priceHr))
+                    Text("limits: max $%.2f, max %d min (the pod stops itself at the limit)".format(best.maxUsd, best.maxMinutes), style = MaterialTheme.typography.bodySmall)
+                    Text("today: $%.2f spent + $%.2f running + this max $%.2f of the $%.0f daily cap".format(p.todaySpent, p.committed, best.maxUsd, p.dailyCap),
+                        style = MaterialTheme.typography.bodySmall)
+                    val others = p.plan.candidates.drop(1)
+                    if (others.isNotEmpty()) Text("if out of stock, then: " + others.joinToString { "${it.count}x ${it.gpu.label}" }, style = MaterialTheme.typography.bodySmall)
+                }
+                (p.problems + reqProblems).forEach { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                p.plan?.skipped?.takeIf { it.isNotEmpty() && best == null }?.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+            }
+        },
+        confirmButton = { TextButton(enabled = canRun, onClick = { cloud.confirmRun(title); onJobs() }) { Text("Upload and run") } },
+        dismissButton = { TextButton(onClick = { cloud.closePlan() }) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun CloudJobsOf(cloud: CloudViewModel, batchId: String, onJobs: () -> Unit) {
+    val jobs by cloud.jobs.collectAsStateWithLifecycle()
+    val mine = jobs.values.filter { it.batchId == batchId }.sortedByDescending { it.createdMs }
+    if (mine.isEmpty()) return
+    Text("Cloud jobs of this batch", style = MaterialTheme.typography.titleSmall)
+    mine.forEach { j ->
+        TextButton(onClick = onJobs) { Text("${j.jobId}: ${dev.hm.intake.work.Notifications.jobLine(j)}") }
     }
 }

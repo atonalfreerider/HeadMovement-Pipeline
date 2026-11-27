@@ -1,0 +1,34 @@
+{
+ "cost_usd": 0.3,
+ "eta_s": null,
+ "gpu": "RTX 4090",
+ "gpu_count": 1,
+ "hard_ceil": 1795016000,
+ "heartbeat": 1795011200,
+ "job_id": "j20261126-140501-3fa2",
+ "log_tail": [],
+ "message": "people: rc=1: no couple found",
+ "pod_id": "abc123xyz",
+ "price_hr": 0.89,
+ "progress": 0.3,
+ "reason": "oops",
+ "result": null,
+ "schema": "dancecap.cloudjob.status/1",
+ "started": 1795010100,
+ "state": "failed",
+ "step": "people",
+ "steps": [
+  {
+   "ended": 1795010110,
+   "name": "intake",
+   "started": 1795010100,
+   "state": "ok"
+  },
+  {
+   "ended": 1795010140,
+   "name": "beats",
+   "started": 1795010110,
+   "state": "ok"
+  }
+ ]
+}

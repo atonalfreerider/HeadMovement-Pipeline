@@ -462,3 +462,17 @@ def test_pair_headset_adb_needs_viewer_started_and_opens_folder(env, tmp_path, c
     log = (exe.parent / "adb.log").read_text()
     assert "chmod 777 /sdcard/Android/data/com.headmovement.viewer/files/hm_classes" in log
     assert "hmq_" not in log
+
+
+def test_pair_headset_preserves_phone_servers(env, tmp_path, capsys):
+    """pair-headset merges into existing sync.json so phone `servers` entries are never dropped."""
+    out = tmp_path / "sync.json"
+    phone_server = {"url": "https://192.168.1.42:8443", "token": "hmq_phone_tok", "spki_sha256": "a" * 64,
+                    "phone_id": "a" * 16, "name": "Pixel 10"}
+    out.write_text(json.dumps({"schema": 1, "headset": "quest3", "servers": [phone_server]}))
+    rc = cli.main(["--root", str(env.iroot), "pair-headset", "--name", "quest3", "--out", str(out), "--url",
+                   "https://pc.tail1234.ts.net:8443"])
+    assert rc == 0
+    doc = json.loads(out.read_text())
+    assert doc["servers"] == [phone_server]
+    assert doc["urls"] == ["https://pc.tail1234.ts.net:8443"] and doc["token"].startswith("hmq_")
