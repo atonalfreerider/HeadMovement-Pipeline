@@ -193,7 +193,8 @@ python -m dancecap.pipeline analysis limit RUN USD|none  # change it (a step par
 
 - One video = the monocular route; a folder of 2+ videos = the multi-view route (an audio file in the folder is the
   soundtrack). It probes the videos, reuses the take when it exists with the same videos, or creates it (a new take needs
-  `--lead NAME:STATURE --follow NAME:STATURE --level --category [--consent-cloud]` or `--spec FILE.json`).
+  `--lead NAME:STATURE --follow NAME:STATURE --level --category` or `--spec FILE.json`; consent is recorded as
+  owner-attested, and the old `--consent-cloud` flag is a no-op).
 - It prints the plan: every step with where it runs (every heavy step on Runpod; this PC only for the intake, the audio
   clocks, the Unity export and the film), how many pods side by side, p50 / p90 minutes and dollars from the measured 2026-10
   runs, the end-to-end time on the critical path and the total pod cost. `--dry-run` stops there.
@@ -296,8 +297,8 @@ Click **+ New** (or `g n`). Six steps:
 3. **Dancers** - name, stature (`5'8"`, `173 cm` or `1.73` all work), shoes (sole height), a short description that
    tells them apart, and optionally a portrait photo for the avatar's face.
 4. **Dance** - level, category, song, artist, date, venue.
-5. **Consent** - per dancer, click to cycle yes / no / ?. **cloud_processing = yes for both dancers is required for
-   any Runpod stage**; without it the pipeline stops at the first pod stage.
+5. **Consent** - optional, informational record per dancer; every scope defaults to yes, click to toggle yes / no.
+   Nothing waits on it (owner decision 2026-11-26: the dancers fully consent every time these videos are made).
 6. **Review & create** - a checklist and the exact `takes/<take>.toml` that will be written (a dry run: nothing is
    written yet). **Create take** writes it, starts the probe, and opens the take's **Video Review**.
 
@@ -351,11 +352,11 @@ GPU, **P** Runpod, **H** you. Click a stage for details, its runs, its log and i
 1. Pick **Run up to** (default: demo_export), **Scope** (it and everything before / only this / the whole
    pipeline), **Mode** (resume skips fresh outputs; force re-runs), and the **Unity capture name** for the export.
 2. The plan shows, with no side effect: each step's action and reason, ETA p50 / p90, the pod sessions (GPU, price,
-   upload size, time, cost p50 / p90, kill switch, max cost), the budget after the plan, the consent check, and the
-   camera types it applies.
+   upload size, time, cost p50 / p90, kill switch, max cost), the budget after the plan, and the camera types it
+   applies. (Consent is not checked: owner decision 2026-11-26, the dancers fully consent every time.)
 3. **Dry-run** logs what would run, in order, without starting anything.
 4. **Run** needs the approval tick when the plan creates pods ("I approve creating n paid pods, at most $x"). The
-   server re-checks the plan, the budget cap and the consent before it starts.
+   server re-checks the plan and the budget cap before it starts.
 
 **What-if…** (dry-run only): the whole pipeline as if your reviews were done - the order, the wall time and the
 total pod cost of a new capture before any review exists. Your human steps show as "pauses for you"; Run is
@@ -441,7 +442,6 @@ needs only the clocks and the beat grid, so you can narrate while the pod work r
 | "This window must reload" | press **Reload** (the server restarted) |
 | "The plan changed" | a file or a price moved: review the new plan and approve again |
 | A stage says "camera types needed" | answer the camera types in Video Review |
-| "cloud_processing consent missing" | **Consent…** in the take header |
 | Export says the Unity lock is held | another workflow is in Unity: export later, or tick "export anyway" |
 | A pod keeps running with no session | Runpod panel: **Clean up orphans** (typed confirmation) |
 

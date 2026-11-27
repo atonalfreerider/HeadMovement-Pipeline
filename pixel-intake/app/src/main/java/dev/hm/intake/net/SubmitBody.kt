@@ -9,6 +9,20 @@ import java.time.Instant
 object Wire {
     fun iso(ms: Long?): String? = ms?.let { Instant.ofEpochMilli(it).toString() }
 
+    /**
+     * The owner works with the dancers, who consent every time a class is filmed. Consent is recorded automatically as
+     * informational metadata (all scopes true, owner_attested); nothing on the phone asks for it or gates on it.
+     */
+    fun ownerAttestation(atMs: Long?): JSONObject {
+        fun scopes() = JSONObject().put("cloud_processing", true).put("publication", true)
+        return JSONObject()
+            .put("lead", scopes())
+            .put("follow", scopes())
+            .put("owner_attested", true)
+            .put("confirmed_by", "owner")
+            .put("confirmed_at", iso(atMs ?: System.currentTimeMillis()))
+    }
+
     fun submitBody(f: TakeForm): JSONObject {
         val dance = JSONObject().put("level", f.level).put("category", f.category)
         f.date?.takeIf { it.isNotBlank() }?.let { dance.put("date", it) }
@@ -20,11 +34,7 @@ object Wire {
                 .put("lead", JSONObject().put("name", f.leadName.trim()).put("stature_m", f.leadStatureM ?: JSONObject.NULL))
                 .put("follow", JSONObject().put("name", f.followName.trim()).put("stature_m", f.followStatureM ?: JSONObject.NULL)))
             .put("dance", dance)
-            .put("consent", JSONObject()
-                .put("lead", f.consentLead.toWire())
-                .put("follow", f.consentFollow.toWire())
-                .put("confirmed_by", f.confirmedBy.trim())
-                .put("confirmed_at", iso(f.confirmedAtMs ?: System.currentTimeMillis())))
+            .put("consent", ownerAttestation(f.confirmedAtMs))
             .put("song", song)
     }
 

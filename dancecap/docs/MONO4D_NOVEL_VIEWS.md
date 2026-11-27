@@ -140,7 +140,7 @@ request ──> provider ──> fetch ──> [render_gracia] ──> package �
 | Module | What it does |
 |---|---|
 | `rig.py` | `ViewSpec` (per-frame K, R, t in the CONTRACTS world frame). Functions: `ring` (static cameras around the couple, portrait 1080x1920 by default; renders stay 1080p); `auto_radius` (the smallest radius at which the couple, a 0.9 m x 2.2 m cylinder, stays in every ring camera's frame over its whole floor path; bisection); `from_track` (a real phone's pose resampled to the grid); `umeyama`; `world_from_scene` (provider frame -> world: rotation from the camera orientations, scale and translation from the centres; refuses a phone that barely moved); `to_scene`; `trajectory` (c2w in OpenCV and OpenGL axes + intrinsics per frame, static cameras written once); `qvec_wxyz` (COLMAP quaternions for graciasdk). |
-| `providers.py` | `Mono4DRequest` / `Mono4DResult`. `ManualProvider` validates deliveries in `drop/` (frame count = grid, exact size, scene alignment from `scene_cameras.json`). `GraciaProvider` writes the request but marks a one-phone input unsupported. `WorldLabsProvider` runs the World API flow (prepare_upload, PUT to the signed URL **without the API key**, worlds:generate with a video prompt, operations polling, PLY export). It refuses to upload without `--allow-upload` and to spend credits without `--yes-spend`, and returns kind `static_splat`. `cut_input_video` keeps every canonical frame and writes the exact times beside it. |
+| `providers.py` | `Mono4DRequest` / `Mono4DResult`. `ManualProvider` validates deliveries in `drop/` (frame count = grid, exact size, scene alignment from `scene_cameras.json`). `GraciaProvider` writes the request but marks a one-phone input unsupported. `WorldLabsProvider` runs the World API flow (prepare_upload, PUT to the signed URL **without the API key**, worlds:generate with a video prompt, operations polling, PLY export). It refuses to spend credits without `--yes-spend` (no upload/consent gate since 2026-11-26), and returns kind `static_splat`. `cut_input_video` keeps every canonical frame and writes the exact times beside it. |
 | `render_gracia.py` | A standalone script (graciasdk needs Python >= 3.12 + Vulkan; the project venv is 3.11). It renders a `.mint` at our cameras (already converted to the asset's frame) and writes JPEG views, alpha masks (free dancer masks) and depth. |
 | `virtual_take.py` | Rendered views + the real phone -> `work/<take>__m4d_<run>/` in the CONTRACTS layout: frames, `cameras/<cam>.npz`, an identity `world_from_sfm.json`, and the `mono4d.json` provenance manifest. |
 | `holdout.py` | `compare_fits`: MPJPE, PA-MPJPE, pelvis (horizontal / vertical) and ankle height against the reference fit. `compare_views`: people counted in the generated vs the real view (duplicates show as extra people), PCK@0.1, dancer-mask IoU. `verdict`: does the route beat the baseline by 10 %? |
@@ -157,7 +157,7 @@ python -m dancecap.mono4d request larissa_kadu_38 --cam 06 --t0 58 --t1 62 --hol
 python -m dancecap.mono4d fetch    larissa_kadu_38 --run <run>
 python -m dancecap.mono4d render-job larissa_kadu_38 --run <run>      # .mint deliveries, then render_gracia.py
 python -m dancecap.mono4d package  larissa_kadu_38 --run <run>
-python -m dancecap.mono4d judge    larissa_kadu_38 --run <run> --allow-upload   # owner's go-ahead: real frames
+python -m dancecap.mono4d judge    larissa_kadu_38 --run <run>   # real frames; no consent flag needed (2026-11-26)
 python -m dancecap.mono4d views2d  larissa_kadu_38 --run <run>      # after detect / dancers on the virtual take
 python -m dancecap.mono4d holdout  larissa_kadu_38 --run <run> --test <fitA smplx> --baseline <fitB smplx>
 python -m dancecap.mono4d gate     larissa_kadu_38 --run <run>
@@ -249,10 +249,12 @@ manual provider takes their output as-is: render the requested trajectories and 
 
 ## 8. Constraints the code enforces
 
-- **Consent and likeness.** Footage leaves the PC only with `--allow-upload` (the owner's go-ahead, per request).
-  This covers uploads to World Labs, frames sent to TypeSafe for judging, and a vendor hand-off. Generated views of
+- **Consent and likeness.** Owner decision 2026-11-26: "I am working with the dancers to produce these videos. they are
+  fully consenting every time we make these videos. remove any digital blocking". No step refuses on consent or
+  likeness grounds any more; `--allow-upload` is accepted by old scripts as a no-op. Spend gates (`--yes-spend`) stay.
+  Uploads go to World Labs, TypeSafe (judging) and vendor hand-offs. Generated views of
   real dancers are likeness data too. TypeSafe's zero data retention is offered to enterprise customers only.
-- **Cost.** World API generation needs `--yes-spend`. Pods follow the farm rules (deadline, kill switch, ledger).
+- **Cost.** World API generation, `atlas-test` and `viggle-test` need `--yes-spend`. Pods follow the farm rules (deadline, kill switch, ledger).
   Gracia pricing makes it a studio option, not a per-take one.
 - **Compute.** Request, package, judge and gate are light local steps. Rendering generated views, detection, ma_2d
   and MAMMA run on pods.
@@ -322,7 +324,7 @@ status verified):
 
 ### 10.2 Atlas beta, measured (larissa_kadu_38, phone 06, 59.98 s)
 
-`python -m dancecap.mono4d atlas-test larissa_kadu_38 --cam 06 --t 60 --targets 01,03,05,07 --allow-upload`, with a
+`python -m dancecap.mono4d atlas-test larissa_kadu_38 --cam 06 --t 60 --targets 01,03,05,07 --yes-spend`, with a
 report under `work/larissa_kadu_38/mono4d/atlas/06_60000/`.
 - **images2PosedRGBD** (one portrait frame at 720x1280, 2.7-3.2 s):
   - the focal length came within **0.6 %** of our calibration (760 vs 765 px);
@@ -348,7 +350,7 @@ report under `work/larissa_kadu_38/mono4d/atlas/06_60000/`.
 
 ### 10.3 Viggle JST-2, measured (same take, 58-62 s)
 
-`python -m dancecap.mono4d viggle-test larissa_kadu_38 --cam 06 --t0 58 --t1 62 --allow-upload`: 40 credits ($0.40).
+`python -m dancecap.mono4d viggle-test larissa_kadu_38 --cam 06 --t0 58 --t1 62 --yes-spend`: 40 credits ($0.40).
 - **Input:** one fixed crop per dancer, with the partner's SAM mask inpainted away. A flat grey fill would leave a
   body-shaped silhouette that a tracker can still follow.
 - **Scoring:** the 65-joint Mixamo GLB, read by our own numpy GLB reader, on the 14 joints both rigs define.

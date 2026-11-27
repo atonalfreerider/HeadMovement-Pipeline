@@ -137,7 +137,7 @@ def test_guard_spoofed_tailscale_headers(env):
     assert env.c.get("/v1/headset/catalog", headers=env.h(env.quest)).status_code == 200
 
 
-def test_classes_listing_and_consent_409(env):
+def test_classes_listing_and_consent_never_blocks(env):
     make_class(env.root)
     make_class(env.root, "halfclass", consent=CONSENT_HALF)
     r = env.c.get("/v1/classes", headers=env.h(env.phone))
@@ -147,12 +147,10 @@ def test_classes_listing_and_consent_409(env):
     assert ok["consent"] == {"lead": {"publication": True}, "follow": {"publication": True}}
     assert ok["headsets"]["quest3"] == {"wanted": False, "published_version": None, "installed_version": None,
                                         "job": None}
-    assert half["consent"]["follow"] == {"publication": "?"} and not half["publishable"]
-    assert "publication consent missing for follow" in half["blockers"]
+    # consent is an informational record (owner decision 2026-11-26): an explicit "no" is shown, never a blocker
+    assert half["consent"]["follow"] == {"publication": False} and half["publishable"] and half["blockers"] == []
     r = env.c.post("/v1/classes/halfclass/send-to-headset", headers=env.h(env.phone), json={"headset": "quest3"})
-    assert r.status_code == 409 and r.get_json()["error"]["code"] == "consent"
-    assert "publication consent missing for follow" in r.get_json()["error"]["details"]["blockers"]
-    assert env.launched == []
+    assert r.status_code == 202 and len(env.launched) == 1
     r = env.c.post("/v1/classes/nosuch/send-to-headset", headers=env.h(env.phone), json={"headset": "quest3"})
     assert r.status_code == 404 and r.get_json()["error"]["code"] == "unknown_class"
     r = env.c.post("/v1/classes/synthclass/send-to-headset", headers=env.h(env.phone), json={"headset": "quest9"})
@@ -354,7 +352,8 @@ def _set_follow_publication(root, take: str, value: str) -> None:
     os.utime(toml, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000))   # a new mtime even on a coarse clock
 
 
-def test_withdrawn_consent_hides_class_from_headsets(env):
+def test_consent_record_never_hides_class_from_headsets(env):
+    """Owner decision 2026-11-26: the [consent] record (or a missing take file) never hides a published class."""
     make_class(env.root)
     p = env.publish()
     q = env.h(env.quest)
@@ -362,18 +361,14 @@ def test_withdrawn_consent_hides_class_from_headsets(env):
     sha = man["files"][0]["sha256"]
     assert env.c.get(f"/v1/headset/blob/{sha}", headers=q).status_code == 200   # warms both caches
     _set_follow_publication(env.root, "synthclass", "false")
-    assert env.c.get("/v1/headset/catalog", headers=q).get_json()["classes"] == []
-    assert env.c.get(f"/v1/headset/manifest/synthclass/{p.version}", headers=q).status_code == 404
-    assert env.c.get(f"/v1/headset/blob/{sha}", headers=q).status_code == 404
-    r = env.c.post("/v1/headset/want", headers=q, json={"class_id": "synthclass", "wanted": True})
-    assert r.status_code == 404
-    # consent given again: served again (no shelf.json change needed either way)
-    _set_follow_publication(env.root, "synthclass", "true")
     assert [c["class_id"] for c in env.c.get("/v1/headset/catalog", headers=q).get_json()["classes"]] == ["synthclass"]
+    assert env.c.get(f"/v1/headset/manifest/synthclass/{p.version}", headers=q).status_code == 200
     assert env.c.get(f"/v1/headset/blob/{sha}", headers=q).status_code == 200
-    # no take file at all: withheld
+    r = env.c.post("/v1/headset/want", headers=q, json={"class_id": "synthclass", "wanted": True})
+    assert r.status_code < 300
+    # no take file at all: still served (only --unpublish takes a class off the shelf)
     (env.root / "takes" / "synthclass.toml").unlink()
-    assert env.c.get("/v1/headset/catalog", headers=q).get_json()["classes"] == []
+    assert [c["class_id"] for c in env.c.get("/v1/headset/catalog", headers=q).get_json()["classes"]] == ["synthclass"]
 
 
 def test_unpublish_cli(env, capsys):

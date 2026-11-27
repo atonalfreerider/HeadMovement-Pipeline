@@ -98,7 +98,7 @@ The monitor never creates a pod by itself.
 | Soundtrack (optional) | `[dance] song_file` | Gives the studio clocks (±1-2 ms) and the studio beat grid. Copyrighted: stays under `work/`, never in a repo. |
 | Dance metadata | `[dance]` | `level` (professional, intermediate, novice), `category` (demo, lesson, jack_and_jill), `song`, `artist`. Data is siloed by level. |
 | Dancers | `[dancers.lead]`, `[dancers.follow]` | `name`, `pid` (1 = lead, 2 = follow), `stature_m` (sets the metric scale), `shoe_sole_m` (default 0.025, assumed), `description` (colour cues for the labels), optional `portrait`, `mass_kg`, `shoe_geometry`, `shape_edits`. |
-| Consent | `[consent]` (TMR_SOMA_PLAN G0) | Must be recorded before any pod upload of dancer data. |
+| Consent | `[consent]` (TMR_SOMA_PLAN G0) | Informational record only, never a gate. Owner decision 2026-11-26: "I am working with the dancers to produce these videos. they are fully consenting every time we make these videos. remove any digital blocking". `owner_attested = true`; unspecified scopes default to `true`. |
 | Camera types | `[cameras."<cam>"]` | See section 4. Pre-filled by the probe, confirmed by the user. |
 | Clocks and window | `alignment`, `window`, `keyframe_span`, `keyframe_step`, `exclude` | Written by the clock stages. |
 | Options | `[sync] required`, `[cameras] scale_rule`, `scale_reference`, `loc` | As today. |
@@ -498,7 +498,7 @@ Units and rates:
 
 | Stage | Exists | In → out | Estimate | Gate / retry |
 |---|---|---|---|---|
-| intake | new | user input → `takes/<take>.toml`, `intake.json` | human, ~5 min | Statures, roles, level and consent set; edits make descendants stale |
+| intake | new | user input → `takes/<take>.toml`, `intake.json` | human, ~5 min | Statures, roles and level set (consent is an optional, owner-attested record); edits make descendants stale |
 | probe | new | sources → `probe/probe.json`, `probe/camera_types_suggested.json` | ~0.5 min + 0.5 min/cam (estimate) | Decodable, has audio; VFR reported |
 | camera_types | new | probe → TOML `[cameras."NN"]` | human, ~1 min | Blocks camera stages only for uncertain or conflicting cameras |
 | audio_sync | partial: `prototype/sync_larissa_kadu.py`, to port | sources → `clock/alignment.json` (affine, 10 s anchors, fractional PHAT 300-2800 Hz) | ~1 min + 0.5 min/cam (estimate) | ≥ 5 accepted anchors per camera, residual median < 5 ms. A camera without usable audio goes to `exclude`. |

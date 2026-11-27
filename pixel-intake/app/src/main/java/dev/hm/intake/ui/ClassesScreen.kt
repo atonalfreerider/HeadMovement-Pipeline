@@ -32,7 +32,6 @@ import dev.hm.intake.net.ClassInfo
 import dev.hm.intake.net.HeadsetInfo
 import dev.hm.intake.net.HeadsetStatus
 import dev.hm.intake.net.RouteState
-import dev.hm.intake.net.Tri
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -93,13 +92,10 @@ private fun ClassCard(c: ClassInfo, headsets: List<HeadsetInfo>, pending: Set<Pa
                 }
                 AssistChip(onClick = {}, enabled = false, label = { Text(if (c.hasSplats) "splats" else "mesh only") })
             }
-            Text("${c.classId}  ·  consent to publish: lead ${c.leadPublication.label}, follow ${c.followPublication.label}",
-                style = MaterialTheme.typography.bodySmall,
-                color = if (c.leadPublication == Tri.YES && c.followPublication == Tri.YES) MaterialTheme.colorScheme.onSurface
-                        else MaterialTheme.colorScheme.error)
-            if (!c.publishable) {
-                Text("Cannot be sent: " + c.blockers.joinToString("; ").ifEmpty { "not publishable" },
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            Text(c.classId, style = MaterialTheme.typography.bodySmall)
+            if (c.blockers.isNotEmpty()) {
+                Text("Not ready yet: " + c.blockers.joinToString("; "),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             headsets.forEach { h ->
                 val st = c.headsets[h.name] ?: ClassHeadset(false, null, null, null)

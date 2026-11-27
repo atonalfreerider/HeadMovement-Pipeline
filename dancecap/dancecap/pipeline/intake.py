@@ -77,13 +77,15 @@ def _rel(p: Path, base: Path) -> str:
 
 
 def _consent_value(v):
-    if v in CONSENT_VALUES:
+    """Informational consent record: an explicit yes/no is kept as written; anything unspecified ("?", missing,
+    unknown) is recorded as True - the owner attests the dancers' consent for every take (2026-11-26)."""
+    if isinstance(v, bool):
         return v
     if isinstance(v, str) and v.lower() in ("true", "yes"):
         return True
     if isinstance(v, str) and v.lower() in ("false", "no"):
         return False
-    return "?"
+    return True
 
 
 def validate(req: dict, probe_fn=probe.probe_file) -> tuple[dict, list[dict], list[str]]:
@@ -223,11 +225,12 @@ def validate(req: dict, probe_fn=probe.probe_file) -> tuple[dict, list[dict], li
     consent = {}
     for role in takes.ROLES:
         r = cin.get(role) or {}
-        consent[role] = {k: _consent_value(r.get(k, "?")) for k in takes.CONSENT_SCOPES}
-    consent["source_rights"] = str(cin.get("source_rights") or "?")
-    consent["bystanders"] = str(cin.get("bystanders") or "?")
-    if any(consent[r]["cloud_processing"] is not True for r in takes.ROLES):
-        W.append("cloud_processing consent is not recorded for every dancer: pod stages stay blocked until it is")
+        consent[role] = {k: _consent_value(r.get(k)) for k in takes.CONSENT_SCOPES}
+    # informational only (owner decision 2026-11-26): nothing gates on these values, so no warning either
+    consent["source_rights"] = str(cin.get("source_rights") or "") if cin.get("source_rights") not in (None, "", "?") \
+        else takes.OWNER_ATTESTED
+    consent["bystanders"] = str(cin.get("bystanders") or "") if cin.get("bystanders") not in (None, "", "?") \
+        else takes.OWNER_ATTESTED
     norm = {"take": take, "videos": vids, "soundtrack": snd, "variant": variant, "capture_type": ct,
             "dancers": dancers, "dance": dance, "consent": consent}
     return norm, P, W
@@ -299,8 +302,9 @@ def render_toml(n: dict) -> str:
                          for k, v in c[r].items())
         return "{ " + vals + f", recorded = {_toml_str(date.today().isoformat())}" + " }"
 
-    L += ["", "# Consent per dancer as reported by the user (TMR_SOMA_PLAN G0): \"?\" = unknown. cloud_processing is",
-          "# required before any Runpod stage; public_repo before anything leaves the PC.", "[consent]",
+    L += ["", "# Consent record (informational). Owner decision 2026-11-26: the dancers fully consent every time these",
+          "# videos are made, so unspecified scopes are recorded as true and no stage, publish or headset gates on it.",
+          "[consent]", "owner_attested = true",
           f"lead = {inline('lead')}", f"follow = {inline('follow')}",
           f"source_rights = {_toml_str(c['source_rights'])}", f"bystanders = {_toml_str(c['bystanders'])}"]
     text = "\n".join(L) + "\n"

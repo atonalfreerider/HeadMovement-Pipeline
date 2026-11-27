@@ -3,7 +3,7 @@
 Served by waitress on 127.0.0.1 only (monitor/__init__.py). Read-only by default: pods, sessions and runs started
 elsewhere are only displayed. The only paths to a paid pod are POST /plan (no side effects, returns plan_hash and
 p50/p90 cost) followed by POST /runs with {plan_hash, approve: {pods, max_cost_usd}}; the server re-checks the plan,
-the budget gate and the consent gate. The only pod deletions are user-confirmed (last 4 characters of the id) on
+the budget gate (consent is an informational record, never a gate: owner decision 2026-11-26). The only pod deletions are user-confirmed (last 4 characters of the id) on
 dancecap pods.
 
 Security (PIPELINE_MONITOR 5): Host allowlist (DNS rebinding), X-Monitor-Token + JSON + Origin on every write, a

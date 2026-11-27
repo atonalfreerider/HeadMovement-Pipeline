@@ -493,10 +493,6 @@ def snapshot(take: str, ctx: dict | None = None, with_activity: bool = True, wit
             open_ = any(camtypes.needs_user(t) for t in types)
             gates_.append({"id": "camera_types", "open": open_ and st not in ("done",),
                           "message": "camera types uncertain or in conflict" if open_ else None})
-        if s.get("runs_on") in ("pod", "pod_secure"):
-            cc = takes.cloud_consent(cfg)
-            gates_.append({"id": "consent", "open": not cc["ok"], "message": None if cc["ok"] else
-                          "cloud_processing consent not recorded for every dancer ([consent] in the take TOML)"})
         if s.get("gate_human"):
             gates_.append({"id": "review", "open": bool(open_gate), "message": s["gate_human"],
                            "decisions": list(gates.DECISIONS.get(sid, ("ok",))) + ["reject"]})

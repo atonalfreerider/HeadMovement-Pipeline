@@ -67,7 +67,7 @@ calls `/v1/health` and `/v1/whoami`. Revoke with `pair --revoke pixel`.
    videos to ClassCap or use the picker. "Receive mode" opens Quick Share settings and
    starts a 10-minute reminder.
 2. **Takes**: auto-grouped by overlapping recording time (>= 5 s), with merge/split/reorder/exclude.
-3. **Send**: fill the form (take id, dancers + stature, level, category, consent), "Send to
+3. **Send**: fill the form (take id, dancers + stature, level, category; consent is recorded automatically as owner attestation), "Send to
    pipeline". Uploads run as a foreground WorkManager job (`upload-<batchId>`, Wi-Fi only
    optional) and resume from the server's `received` offset after any interruption.
 4. **Uploads**: per-file progress, Pause/Retry. **Monitor**: Pipeline Monitor WebView.
@@ -78,7 +78,7 @@ Pod steps on the PC stay parked until the owner approves them there.
 
 - `GroupingTest`: overlap chains, 5 s threshold, arrival-gap fallback, mixed inputs.
 - `WarningsTest`: under 5 s, no audio, possibly re-encoded, duplicate.
-- `FormRulesTest`: take regex/default, stature, level/category, names, clip count/size, consent.
+- `FormRulesTest`: take regex/default, stature, level/category, names, clip count/size, consent never gates.
 - `PairingTest`: URI parsing, http only for loopback/emulator hosts, token length/charset.
 - `UploaderTest` (against `FakeIntakeServer`, a JDK `com.sun.net.httpserver` implementation of
   the v1 contract): odd sizes (< chunk, multiple of chunk, chunk+1), resume after a crash with

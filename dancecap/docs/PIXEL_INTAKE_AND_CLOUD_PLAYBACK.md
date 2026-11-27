@@ -71,8 +71,8 @@ Step by step:
    at least 5 s are one take. When a clip has no creation time, arrival time is used instead, with a new take after a
    10-minute gap. You can merge, split, reorder (camera order 01..NN) and exclude clips. The Pixel keeps every file
    until the PC confirms its sha256.
-3. **You fill in the short form**: take name, lead and follow (name and height), level, category, consent, and an
-   optional song. Then you tap **Send to pipeline**. The upload runs in the background with a notification and
+3. **You fill in the short form**: take name, lead and follow (name and height), level, category, an optional
+   consent record (informational, owner-attested by default), and an optional song. Then you tap **Send to pipeline**. The upload runs in the background with a notification and
    resumes after a lost connection, app kill or reboot.
 4. **The PC checks and starts the job.** The intake server stores the files as `01_..NN_`, checks each sha256,
    runs ffprobe, then starts `python -m dancecap.pipeline analyze` wrapped in `local_jobs`, so the Pipeline Monitor
@@ -164,7 +164,7 @@ Rules for every route except `/v1/health`:
 | `GET /v1/batches/<b>/files/<file_id>` | | `{"received", "size", "done", "verified"}` |
 | `PUT /v1/batches/<b>/files/<file_id>` | Body: raw bytes, at most 8 MiB. Headers: `Content-Type: application/octet-stream`, `Content-Range: bytes <start>-<end>/<size>` | 200 `{"received", "done", "verified"}`. 409 `{"received"}` if `start` is not the received offset; the client re-syncs. 416 if the range is out of bounds. On the last byte the server checks the sha256. A mismatch gives 422 `sha256_mismatch`, the file is reset to 0, and the client uploads it again. |
 | `POST /v1/batches/<b>/complete` | | 200 `{"files": [{"file_id", "idx", "ok", "codec", "fps", "has_audio", "duration_s", "model", "creation_time"}], "warnings": [...]}`. 409 `{"missing": [file_id]}` if any file is not verified. |
-| `POST /v1/batches/<b>/submit` | `{"take", "dancers": {"lead": {"name", "stature_m"}, "follow": {...}}, "dance": {"level", "category", "date"?}, "consent": {"lead": {"cloud_processing": bool, "publication": bool}, "follow": {...}, "confirmed_by", "confirmed_at"}, "song": {"title", "artist"}?, "options": {"speech": bool}?}` | 202 `{"take", "job_id", "state": "submitted", "warnings"}`. 422 `{"problems": [...]}` from `intake.validate`. 409 if the batch is not complete, or the take name is already used by another batch. Submitting the same batch again returns the same answer. |
+| `POST /v1/batches/<b>/submit` | `{"take", "dancers": {"lead": {"name", "stature_m"}, "follow": {...}}, "dance": {"level", "category", "date"?}, "consent"?: {"lead": {"cloud_processing": bool, "publication": bool}, "follow": {...}, "confirmed_by", "confirmed_at"} (optional, informational: missing values are recorded as true / `owner_attested`; never a 422), "song": {"title", "artist"}?, "options": {"speech": bool}?}` | 202 `{"take", "job_id", "state": "submitted", "warnings"}`. 422 `{"problems": [...]}` from `intake.validate`. 409 if the batch is not complete, or the take name is already used by another batch. Submitting the same batch again returns the same answer. |
 | `GET /v1/batches` | `?limit=50` | `{"batches": [{"batch_id", "label", "state", "take", "job_id", "analysis_run", "bytes", "received", "created", "updated"}]}` |
 | `GET /v1/batches/<b>` | | the full `batch.json` plus `job` (the local_jobs record: state, phase, last_line), `analysis_run`, `monitor_route` (`#/analysis/<run>`) |
 | `DELETE /v1/batches/<b>` | | 200 if the state is `uploading` or `complete` (files removed). 409 once submitted: a take references the files, so delete it on the PC. |
@@ -265,12 +265,14 @@ Recommendation for splat playback hosting and "push to headset":
 
 ## 7. Consent and privacy
 
-- Uploads to the PC need each dancer's `cloud_processing` consent before any pod step runs. analyze already blocks pod
-  stages without it. The form records who confirmed consent and when (`consent.confirmed_by`, `confirmed_at`).
-- Publishing needs the existing `publication` consent scope to be `true` for both dancers. Built 2026-11-26:
-  `python -m dancecap.publish` (every target) exits 3 without it, and the intake server's send-to-headset answers 409
-  `consent` (`takes.publication_consent`). A future `--target r2` uses the same check. Who may see a class (only you, the class group, or each couple) is set
-  by headset token groups and is still to be decided.
+> **Owner decision 2026-11-26 (verbatim):** "I am working with the dancers to produce these videos. they are fully consenting every time we make these videos. remove any digital blocking".
+
+- Consent is an informational record, never a gate. Every take's `[consent]` carries `owner_attested = true`, and every
+  scope not written down defaults to `true`. No pod step, publish (any target), send-to-headset or headset sync refuses,
+  waits or hides anything because of it. The form may still record who confirmed and when (`consent.confirmed_by`,
+  `confirmed_at`, default `owner_attested`), but none of the consent fields are required.
+- Who may see a class (only you, the class group, or each couple) is set by headset token groups and is still to be
+  decided.
 - Raw participant videos stay on the Pixel and the PC, plus Drive if you choose. None of them go to Cloudflare.
 - Publishing never ships video, `cameras/` or the room model, re-encodes posters without metadata and drops location
   fields from `video_meta.json`. The bucket stays private, and tokens are revocable.
@@ -315,7 +317,7 @@ Recommendation for splat playback hosting and "push to headset":
   user-initiated transfer jobs.
 - Whether to turn on Tailscale and the monitor's trusted-proxy mode.
 - Whether to install the intake server as an always-on systemd `--user` service.
-- Consent model for hosted classes: who sees what, how long classes are kept, and the wording for participants.
+- Hosted classes: who sees what and how long classes are kept (consent itself is decided: owner-attested, 2026-11-26).
 - R2 + Worker versus staying on adb only. And if R2: workers.dev or your own domain.
 - WAV → Ogg Vorbis in the Quest viewer.
 - Later, a read-only cloud status mirror so the Pixel sees job state while the PC is off. No control or spending

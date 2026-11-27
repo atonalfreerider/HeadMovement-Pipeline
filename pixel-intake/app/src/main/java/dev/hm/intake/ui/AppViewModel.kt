@@ -172,8 +172,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val b = store.value.batches[batchId] ?: return
         val clips = b.clipIds.mapNotNull { store.value.clips[it] }
         val problems = FormRules.validate(b.form, clips.size, clips.sumOf { it.size })
-        if (problems.isNotEmpty() || FormRules.sendBlockedByConsent(b.form)) {
-            say(problems.joinToString("; ") { "${it.field}: ${it.message}" }.ifEmpty { FormRules.consentWarning(b.form)!! })
+        if (problems.isNotEmpty()) {
+            say(problems.joinToString("; ") { "${it.field}: ${it.message}" })
             return
         }
         store.updateBatch(batchId) {
@@ -385,8 +385,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         classes.value = classes.value.copy(pending = classes.value.pending + key)
         try {
             op(client())
-        } catch (e: IntakeError.ConsentBlocked) {
-            say("Not sent: " + e.blockers.joinToString("; ").ifEmpty { "publication consent missing" })
+        } catch (e: IntakeError.NotReady) {
+            say("Not sent: " + e.blockers.joinToString("; ").ifEmpty { "class not ready yet" })
         } catch (e: IntakeError.Offline) {
             Routes.invalidate(RouteSelector.Kind.INTAKE)
             say("PC not reachable")

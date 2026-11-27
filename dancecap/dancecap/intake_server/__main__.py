@@ -450,7 +450,8 @@ def cmd_upload(a) -> int:
     body = {"take": a.take,
             "dancers": {"lead": _person(a.lead), "follow": _person(a.follow)},
             "dance": {"level": a.level, "category": a.category},
-            "consent": {r: {"cloud_processing": bool(a.consent_cloud), "publication": False} for r in ("lead", "follow")},
+            # informational record: owner-attested consent (2026-11-26); --consent-cloud is a no-op kept for scripts
+            "consent": {r: {"cloud_processing": True, "publication": True} for r in ("lead", "follow")},
             "song": None, "options": {"speech": bool(a.speech)}}
     body["consent"].update(confirmed_by=a.confirmed_by, confirmed_at=time.strftime("%Y-%m-%dT%H:%M:%S%z"))
     code, res = http.call("POST", f"/v1/batches/{b}/submit", body)
@@ -500,8 +501,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--follow", help="NAME:STATURE_M")
     p.add_argument("--level", choices=["professional", "intermediate", "novice"], default="intermediate")
     p.add_argument("--category", choices=["demo", "lesson", "jack_and_jill"], default="demo")
-    p.add_argument("--consent-cloud", action="store_true")
-    p.add_argument("--confirmed-by", default="pc-cli")
+    p.add_argument("--consent-cloud", action="store_true", help="no-op, kept for old scripts (consent is owner-attested)")
+    p.add_argument("--confirmed-by", default="pc-cli", help="optional informational record of who attested consent")
     p.add_argument("--speech", action="store_true")
     p.add_argument("files", nargs="+")
     a = ap.parse_args(argv)

@@ -38,6 +38,7 @@ class FakeIntakeServer(val token: String = "t".repeat(43), val chunkBytes: Int =
     }
 
     /** [published] = version already on the shelf for every headset (send answers 200 queued), else 202 publishing. */
+    /** [publishable] false = not ready (no film / no export); send answers 409 blocked with [blockers]. */
     fun addClass(id: String, created: Double, publishable: Boolean = true, blockers: List<String> = emptyList(), published: String? = null) {
         val hs = JSONObject()
         headsets.keys.forEach { h ->
@@ -46,8 +47,8 @@ class FakeIntakeServer(val token: String = "t".repeat(43), val chunkBytes: Int =
         }
         classes[id] = JSONObject().put("class_id", id).put("take", id).put("capture", "Mono_Test").put("title", "Class $id")
             .put("subtitle", "test").put("created", created).put("has_splats", true)
-            .put("consent", JSONObject().put("lead", JSONObject().put("publication", publishable))
-                .put("follow", JSONObject().put("publication", if (publishable) true else "?")))
+            .put("consent", JSONObject().put("lead", JSONObject().put("publication", true))
+                .put("follow", JSONObject().put("publication", true)).put("owner_attested", true))
             .put("publishable", publishable).put("blockers", JSONArray(blockers)).put("headsets", hs)
     }
 
@@ -151,7 +152,7 @@ class FakeIntakeServer(val token: String = "t".repeat(43), val chunkBytes: Int =
                 headsetCalls += "POST ${seg[2]}/$h"
                 val st = c.getJSONObject("headsets").optJSONObject(h) ?: return err(ex, 404, "unknown_headset")
                 if (!c.getBoolean("publishable"))
-                    return err(ex, 409, "consent", JSONObject().put("blockers", c.getJSONArray("blockers")))
+                    return err(ex, 409, "blocked", JSONObject().put("blockers", c.getJSONArray("blockers")))
                 st.put("wanted", true)
                 if (!st.isNull("published_version")) {
                     send(ex, 200, JSONObject().put("class_id", seg[2]).put("headset", h).put("state", "queued"))

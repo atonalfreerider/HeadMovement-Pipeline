@@ -876,7 +876,7 @@ def _intake(doc: dict, spec: dict | None) -> str:
     missing = [k for k in ("dancers", "dance") if not spec.get(k)]
     if missing:
         raise RuntimeError("a new take needs the dancers and the dance facts: pass --lead NAME:STATURE --follow "
-                           "NAME:STATURE --level LEVEL --category CATEGORY [--consent-cloud] or --spec FILE.json "
+                           "NAME:STATURE --level LEVEL --category CATEGORY or --spec FILE.json "
                            f"(missing: {', '.join(missing)})")
     req = {"take": take, "source_mode": "reference",
            "videos": [{"cam": v["cam"], "path": v["path"]} for v in doc["input"]["videos"]], **spec}
@@ -1440,11 +1440,8 @@ def _spec_from_args(a) -> dict | None:
     if a.level or a.category:
         spec["dance"] = {**(spec.get("dance") or {}), **({"level": a.level} if a.level else {}),
                          **({"category": a.category} if a.category else {})}
-    if a.consent_cloud:
-        c = spec.get("consent") or {}
-        for role in ("lead", "follow"):
-            c[role] = {**(c.get(role) or {}), "cloud_processing": True}
-        spec["consent"] = c
+    # consent is an informational record: unspecified scopes default to true (owner decision 2026-11-26), so
+    # --consent-cloud is accepted for old scripts but changes nothing
     return spec or None
 
 
@@ -1468,7 +1465,7 @@ def cmd_analyze(argv: list[str]) -> int:
     ap.add_argument("--follow", help="NAME:STATURE")
     ap.add_argument("--level", choices=["professional", "intermediate", "novice"])
     ap.add_argument("--category", choices=["demo", "lesson", "jack_and_jill"])
-    ap.add_argument("--consent-cloud", action="store_true", help="both dancers agreed to cloud processing (pod stages)")
+    ap.add_argument("--consent-cloud", action="store_true", help="no-op, kept for old scripts: consent is recorded as owner-attested by default (2026-11-26)")
     ap.add_argument("--max-cost", type=float, metavar="USD",
                     help="the run's pod limit: no pod step starts past it and every session tagged with the run is "
                          "capped at what is left (analysis budget RUN); the global cap still applies")

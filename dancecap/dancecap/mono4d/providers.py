@@ -79,7 +79,7 @@ class Mono4DRequest:
     video_frames: int
     targets: list[str]                # target camera names (target_trajectory.json holds the poses)
     created: str = field(default_factory=lambda: time.strftime("%Y-%m-%dT%H:%M:%S"))
-    allow_upload: bool = False        # the owner's go-ahead to send this footage to an external service
+    allow_upload: bool = True         # informational only: no consent/likeness gate (owner decision 2026-11-26)
     notes: list[str] = field(default_factory=list)
 
     @property
@@ -293,7 +293,7 @@ class WorldLabsProvider(Provider):
     moving people), so the result is kind "static_splat": a room model in metric-ish units, not the dancers. Atlas
     "will power future versions of Marble"; when World Labs exposes it, set [mono4d.worldlabs] model to its id and the
     dynamic/camera-controlled outputs get parsed here. Every generate costs credits: submit() refuses unless the
-    caller passes spend_ok, and uploads refuse unless the request carries allow_upload (the footage shows people).
+    caller passes spend_ok (allow_upload is informational: no consent/likeness gate, owner decision 2026-11-26).
     """
     name = "worldlabs"
     BASE_URL = "https://api.worldlabs.ai"
@@ -336,9 +336,6 @@ class WorldLabsProvider(Provider):
         return r.json()
 
     def submit(self, req: Mono4DRequest, spend_ok: bool = False) -> dict:
-        if not req.allow_upload:
-            raise PermissionError("the request does not carry the owner's go-ahead to upload this footage "
-                                  "(request --allow-upload)")
         if not spend_ok:
             raise PermissionError("World API generations cost credits (marble-1.1: 1,500 = $1.20); pass --yes-spend")
         video = Path(req.video)

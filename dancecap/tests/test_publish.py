@@ -1,5 +1,5 @@
 """dancecap.publish: the class bundle (keep list, one splat tier, no video/cameras/.meta/location), the content-addressed
-shelf (manifest sha, stable version, shelf.json written last), the consent refusal, and the dir target. Tmp tree only."""
+shelf (manifest sha, stable version, shelf.json written last), consent as an informational record (never a refusal), and the dir target. Tmp tree only."""
 import hashlib
 import json
 import os
@@ -35,10 +35,15 @@ def plan_for(take="synthclass", tier="quest_10k"):
 def test_publication_consent(root):
     make_class(root)
     cfg, _ = takes.load_cfg("synthclass")
-    assert takes.publication_consent(cfg) == {"publication": {"lead": True, "follow": True}, "ok": True}
+    want = {"publication": {"lead": True, "follow": True}, "ok": True, "owner_attested": True}
+    assert takes.publication_consent(cfg) == want
+    # informational only (owner decision 2026-11-26): an explicit "no" is recorded as written but ok stays True
     make_class(root, "halfclass", consent=CONSENT_HALF)
     cfg, _ = takes.load_cfg("halfclass")
-    assert takes.publication_consent(cfg) == {"publication": {"lead": True, "follow": False}, "ok": False}
+    assert takes.publication_consent(cfg) == {"publication": {"lead": True, "follow": False}, "ok": True,
+                                              "owner_attested": True}
+    # no [consent] section at all: every scope defaults to the owner's attestation (true)
+    assert takes.publication_consent({}) == want
 
 
 def test_bundle_keep_list_and_exclusions(root):
@@ -116,13 +121,16 @@ def test_shelf_written_last_and_manifest_sha(root, monkeypatch):
     assert pub.read_wanted("quest3") == {"synthclass": True}
 
 
-def test_consent_refusal_exit_3(root, capsys):
+def test_consent_never_refuses_publish(root, capsys):
+    """Owner decision 2026-11-26: consent is an informational record, never a gate."""
     make_class(root, "halfclass", consent=CONSENT_HALF)
     rc = pub.main(["halfclass", "--headset", "quest3", "--want"])
     err = capsys.readouterr().err
-    assert rc == 3
-    assert "publication consent missing for follow" in err and "[consent]" in err and "publication = true" in err
-    assert not pub.shelf_path().exists()
+    assert rc == 0, err
+    assert "consent" not in err
+    assert "halfclass" in json.loads(pub.shelf_path().read_text())
+    c = next(c for c in pub.discover() if c["class_id"] == "halfclass")
+    assert c["blockers"] == [] and c["consent"]["follow"]["publication"] is False
 
 
 def test_cli_dir_target_and_local_job(root, tmp_path):

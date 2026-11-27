@@ -308,15 +308,14 @@ def _jpg(tmp_path, name="a.jpg"):
     return p
 
 
-def test_judge_caches_and_refuses_without_go_ahead(tmp_path):
+def test_judge_caches_and_needs_no_go_ahead_flag(tmp_path):
     pytest.importorskip("typesafe_sdk")
     pytest.importorskip("PIL")
     _jpg(tmp_path)
     rows = [{"id": "a", "file": "a.jpg"}]
-    with pytest.raises(PermissionError):
-        C.judge(rows, tmp_path, allow_upload=False)
     cl = _FakeClient()
-    r1 = C.judge(rows, tmp_path, allow_upload=True, client=cl)
+    # no consent/likeness gate (owner decision 2026-11-26): allow_upload=False is a no-op, the crops are judged
+    r1 = C.judge(rows, tmp_path, allow_upload=False, client=cl)
     assert r1["sent"] == 1 and cl.calls == 1
     a = r1["answers"]["a"]
     assert a["R4"]["side"] == 0.6 and a["R9"] == 0.7 and a["R3"] == 0.2 and a["_tokens"] == 123

@@ -4,8 +4,9 @@
                                [--target shelf|dir|adb] [--out DIR] [--adb SERIAL] [--dry-run]
     python -m dancecap.publish <class_id> --unpublish
 
-CONSENT: refuses (exit 3) unless the take's [consent] has `publication = true` for BOTH dancers. The intake server
-re-checks it on every headset request, so a withdrawn consent hides the class at once; --unpublish removes it for good.
+CONSENT: informational only. Owner decision 2026-11-26: "I am working with the dancers to produce these videos. they are
+fully consenting every time we make these videos. remove any digital blocking". The take's [consent] record is shown
+(consent_view) but never refuses, blocks or hides a class; --unpublish removes a class for good.
 
 WHAT A CLASS IS (the manifest's paths are relative to the headset's hm_classes/<class_id>/):
   <capture>/capture.json, smplx_*.bin (+ _skin, _face), figure*.json, times/timing/physics/counterbalance/floorcraft/
@@ -70,7 +71,7 @@ NEVER_DIRS = ("cameras",)
 LOCATION_KEYS = re.compile(rb'"(location|gps[a-z_]*|latitude|longitude|com\.apple\.quicktime\.location[^"]*)"\s*:',
                            re.I)
 VIDEO_META_KEYS = ("duration", "frame_count", "fps", "width", "height")
-EXIT_CONSENT, EXIT_NO_FILM, EXIT_USAGE, EXIT_FAIL = 3, 4, 2, 1
+EXIT_NO_FILM, EXIT_USAGE, EXIT_FAIL = 4, 2, 1
 
 
 class PublishError(Exception):
@@ -177,14 +178,6 @@ def set_wanted(headset: str, class_id: str, wanted: bool) -> None:
         else:
             w.pop(class_id, None)
         _write_json_atomic(headset_file(headset), {"wanted": w})
-
-
-def consent_signature(take: str) -> int | None:
-    """The take TOML's mtime_ns (None = no take file): a consent decision cached under it stays right until the file changes."""
-    try:
-        return paths.take_toml(take).stat().st_mtime_ns if TAKE_OK(take) else None
-    except OSError:
-        return None
 
 
 def headset_names() -> list[str]:
@@ -384,15 +377,9 @@ def titles_for(take: str, cfg: dict) -> tuple[str, str]:
 
 
 def consent_view(cfg: dict) -> dict:
-    c = takes.consent(cfg) if cfg else {r: {"publication": "?"} for r in takes.ROLES}
+    """Informational record only (owner attestation by default, 2026-11-26): never a blocker."""
+    c = takes.consent(cfg or {})
     return {r: {"publication": c[r]["publication"]} for r in takes.ROLES}
-
-
-def consent_blockers(take: str, cfg: dict) -> list[str]:
-    if not takes.exists(take):
-        return [f"no take file takes/{take}.toml (consent unknown)"]
-    pc = takes.publication_consent(cfg)
-    return [f"publication consent missing for {r}" for r in takes.ROLES if not pc["publication"][r]]
 
 
 def film_plan(take: str, capture: str, src: Path) -> dict:
@@ -477,7 +464,7 @@ def discover() -> list[dict]:
         capture, src = got
         cfg = take_cfg(take)
         title, subtitle = titles_for(take, cfg)
-        blockers = consent_blockers(take, cfg)
+        blockers = []
         fp = film_plan(take, capture, src)
         if fp["kind"] is None:
             blockers.append("no film")
@@ -898,13 +885,6 @@ def run(a) -> int:
     except PublishError as e:
         print(f"publish: {e}", file=sys.stderr)
         return e.code
-    cfg = take_cfg(take)
-    blockers = consent_blockers(take, cfg)
-    if blockers:
-        print(f"publish: refused, {'; '.join(blockers)}. Publication needs both dancers' consent: set it in "
-              f"takes/{take}.toml under [consent], e.g. lead = {{ ..., publication = true }} and "
-              f"follow = {{ ..., publication = true }}, only once both dancers agreed.", file=sys.stderr)
-        return EXIT_CONSENT
     tier = a.tier or headset_tier(a.headset) or DEFAULT_TIER
     label = f"publish {take} -> {a.headset or a.target}"
 

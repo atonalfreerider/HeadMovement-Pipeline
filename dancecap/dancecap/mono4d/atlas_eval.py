@@ -11,7 +11,8 @@ Steps (work/<take>/mono4d/atlas/<cam>_<t ms>/):
        duplicate_person / render_defects (judge.py; the input frame goes along as `source`)
     5. optional --clean-plate: atlasMasked on a landscape band around the dancers, people masked, Jev "any person left"
 -> report.json + sheet.jpg (input | real / generated per target). Every Atlas call is a paid beta task; the report
-lists them. Uploads happen only with --allow-upload (owner 2026-10-19: any images and likenesses are fine for tests).
+lists them. Uploads need no consent flag (owner 2026-10-19 and 2026-11-26: the dancers consent; --allow-upload is a no-op);
+--yes-spend accepts the cost.
 """
 from __future__ import annotations
 
@@ -58,9 +59,10 @@ def pair_scores(model, real: np.ndarray, gen: np.ndarray) -> dict:
 
 
 def run(take: str, cam: str, t: float, targets: list[str], clean_plate: bool = False, use_jev: bool = True,
-        allow_upload: bool = False, client: A.AtlasClient | None = None) -> dict:
-    if not allow_upload:
-        raise PermissionError("atlas-test uploads the take's frames to World Labs: pass --allow-upload")
+        allow_upload: bool = True, client: A.AtlasClient | None = None, spend_ok: bool = False) -> dict:
+    # allow_upload: kept for old callers; no longer a gate (owner decision 2026-11-26). spend_ok is the cost gate.
+    if not spend_ok:
+        raise PermissionError("every Atlas call is a paid World Labs beta task; pass --yes-spend")
     from PIL import Image, ImageDraw, ImageFilter
     work = PACKAGE_ROOT / "work" / take
     out = work / "mono4d" / "atlas" / f"{cam}_{int(round(t * 1000))}"

@@ -9,7 +9,7 @@ This document answers two requests from the owner:
 2. *"I'm assuming that I can push to headset either by phone or from the headset directly."*
 
 Related docs: `PHONE_INTAKE.md` (the intake server, section 4 covers Tailscale), `PIPELINE_MONITOR.md` §12.3 (the monitor's
-remote mode), `PIXEL_INTAKE_AND_CLOUD_PLAYBACK.md` (the earlier design: R2, consent scopes, class sizes),
+remote mode), `PIXEL_INTAKE_AND_CLOUD_PLAYBACK.md` (the earlier design: R2, consent scopes - now an informational record only, class sizes),
 `head-movement/docs/QUEST.md` (headset builds and USB deploys).
 
 ---
@@ -195,13 +195,15 @@ A typical bundle is 30-140 MB. Files are stored once by their sha256 on the PC s
 A class fresh from the phone has no splats until the splat step runs (a paid pod step you approve). Until then it is
 published with mesh avatars, and the publish job says so.
 
-**Consent gate:** publish refuses unless the take's `[consent]` has `publication = true` for **both** dancers. This is the
-first code that enforces that field. ClassCap's Classes screen shows which classes are blocked and why.
+> **Owner decision 2026-11-26 (verbatim):** "I am working with the dancers to produce these videos. they are fully consenting every time we make these videos. remove any digital blocking".
 
-**Withdrawing consent** removes the class from every headset on its next sync. The intake server re-reads the take's
-`[consent]` (cached by the TOML's modification time) on every headset request: once either dancer's `publication` is no
-longer `true`, the class drops out of the headset catalog, and its manifest and blobs return 404. The viewer then deletes
-its installed copy at the next sync. To take it off the PC shelf as well:
+**Consent is a record, not a gate.** The take's `[consent]` (with `owner_attested = true`; every unspecified scope
+defaults to `true`) is shown in ClassCap and the monitor as information only. Publish never refuses because of it,
+send-to-headset never answers 409 for it, and the headset catalog never hides a class because of it (nor because the
+take TOML is missing). An explicit `false` is kept in the record but blocks nothing.
+
+**Taking a class off the headsets** is done explicitly: unpublish it on the PC, and the viewer deletes its installed copy
+at the next sync:
 
 ```bash
 ../.venv/bin/python -m dancecap.publish <class_id> --unpublish
@@ -209,11 +211,11 @@ its installed copy at the next sync. To take it off the PC shelf as well:
 
 This removes the shelf entry (every tier) and its manifests, clears *wanted* on every headset, drops its publish job
 records, and deletes blobs no other class uses (blobs linked in the last 6 hours are kept until a later run, so a
-publish in progress is never broken). `--unpublish` also works when consent was not withdrawn.
+publish in progress is never broken).
 
 ### 5.2 From the phone: Send to headset
 
-ClassCap > **Classes**: each finished class shows its consent state and, per headset, **Send to headset** or **Remove**.
+ClassCap > **Classes**: each finished class shows its (informational) consent record and, per headset, **Send to headset** or **Remove**.
 Send runs the publish job on the PC (a monitor job) and marks the class *wanted* for that headset. The headset downloads it
 the next time it syncs: at launch, when you press **Sync** in its menu, or every 5 minutes while its menu is open.
 
@@ -221,7 +223,7 @@ the next time it syncs: at launch, when you press **Sync** in its menu, or every
 
 The viewer menu gets a **Classes** button. It lists every class on the PC shelf with its state (*On headset*,
 *Downloading 40%*, *Available*). **Download** marks it wanted and fetches it; **Remove** deletes it from the headset and
-unmarks it. The headset can only choose among classes that already passed the consent gate.
+unmarks it. The headset can choose among every class on the shelf for its tier.
 
 Downloads go to `Android/data/com.headmovement.viewer/files/hm_classes/<class>/`, next to (not inside) `hm_data`, so a USB
 `deploy_data -Push` (which wipes `hm_data`) never deletes them. Each file is checked against its sha256; a class appears in
@@ -266,8 +268,8 @@ Revoke with `python -m dancecap.intake_server pair --revoke quest3`.
 
 - Tailnet only (`serve`, never `funnel`); servers bound to 127.0.0.1; logins on an allowlist; a token on every request;
   every request logged in `work/intake/intake.log` with the device name.
-- Consent: `cloud_processing` already gates cloud steps; `publication` now gates publish and send-to-headset for both
-  dancers.
+- Consent: an informational record only (`[consent]`, `owner_attested = true`). Owner decision 2026-11-26: the dancers
+  fully consent every time these videos are made, so no cloud step, publish, send-to-headset or headset sync gates on it.
 - Minimisation: the headset gets one splat tier, motion and audio, never video or camera data.
 - Retention: removing a class from a headset (in ClassCap or on the headset) deletes it at the next sync.
 - Lost phone: `python -m dancecap.intake_server pair --revoke pixel` and remove the phone from the tailnet in the admin
@@ -291,7 +293,7 @@ Revoke with `python -m dancecap.intake_server pair --revoke quest3`.
 ## 8. What each part does (for builders)
 
 - **dancecap** (`dancecap/dancecap/publish.py`, `intake_server/`): publish bundles and the shelf, headset tokens and
-  pairing, the classes/catalog/blob routes, the consent gate, `remote-setup` / `remote-check`.
+  pairing, the classes/catalog/blob routes, the informational consent record, `remote-setup` / `remote-check`.
 - **ClassCap** (`pixel-intake/`): USB + Tailscale profiles with automatic choice, Classes screen with Send to headset.
 - **Viewer** (`head-movement/`): `hm_classes` root, rescan of captures, merged library, `ClassSync`, Classes panel.
 
@@ -306,10 +308,10 @@ The HTTP contract is in section 11.
 | AirDrop/Quick Share reception in ClassCap | built earlier; AirDrop interop untested |
 | Intake and monitor remote (Tailscale) modes | built earlier, off by default |
 | `remote-setup` / `remote-check` helper | built 2026-11-26 (tests; Tailscale itself not installed here, so not run against a real tailnet) |
-| Headset tokens, pairing, catalog/blob/classes routes, publish + shelf, consent gate | built 2026-11-26 (tests + a live waitress smoke on a temp root; no real class published: no take has publication consent yet) |
+| Headset tokens, pairing, catalog/blob/classes routes, publish + shelf | built 2026-11-26 (tests + a live waitress smoke on a temp root; no real class published yet) |
 | ClassCap route profiles, Classes screen, Send to headset | built 2026-11-26 (unit tests + assembleDebug) |
 | Viewer `hm_classes`, ClassSync, Classes panel | built 2026-11-26 (EditMode tests + Unity compile check; not yet run on a Quest: none attached) |
-| Consent re-check on headset routes, `publish --unpublish` | built 2026-11-26 (tests) |
+| `publish --unpublish` | built 2026-11-26 (tests). The consent re-check on headset routes was removed the same day (owner decision: consent is never a gate). |
 | Direct-to-cloud upload (R2 links or Runpod S3) | not built; phase 2 |
 | Phone auto-approved budget | not built; open decision |
 
@@ -337,8 +339,8 @@ The main session updates this table after the builds.
 
 **Decisions:**
 
-1. Does `publication` consent also cover copies on **your own** headset, or should a narrower scope (for example
-   "own devices") be added? Until you decide, publish requires `publication = true` for both dancers.
+1. ~~Does `publication` consent also cover copies on your own headset?~~ Decided 2026-11-26: the owner works with the
+   dancers, who fully consent every time; no code gates on consent (`[consent]` is an informational record).
 2. Phase 2 direct-to-cloud upload: none (default), R2 with PC-made links (recommended), or a Runpod S3 key on the phone
    (accepting that a lost phone exposes and endangers all volumes).
 3. Phone budget: should a phone-submitted class be allowed to auto-approve paid steps up to a small cap set on the PC
@@ -362,14 +364,14 @@ A wrong scope gives `403 {"error":{"code":"scope"}}`.
 - `GET /v1/headsets` -> `{"headsets":[{"name","tier","created","revoked","last_seen","installed":[{"class_id","version"}],"free_bytes":int|null}]}`
   (`free_bytes` null = the headset did not report it)
 - `GET /v1/classes` -> `{"classes":[ClassInfo]}`, newest first. ClassInfo:
-  `{"class_id","take","capture","title","subtitle","created","has_splats","consent":{"lead":{"publication":true|false|"?"},"follow":{...}},"publishable":bool,"blockers":["..."],"headsets":{"quest3":{"wanted":bool,"published_version":str|null,"installed_version":str|null,"job":{"state":"running|ok|failed","label","started"}|null}}}`
+  `{"class_id","take","capture","title","subtitle","created","has_splats","consent":{"lead":{"publication":true|false},"follow":{...}},"publishable":bool,"blockers":["..."],"headsets":{"quest3":{"wanted":bool,"published_version":str|null,"installed_version":str|null,"job":{"state":"running|ok|failed","label","started"}|null}}}`
   (`job` is null when the class was published again after that job started, so an old failure does not stick;
   clients rank *installed = published* above a finished job's state)
 - `POST /v1/classes/<class_id>/send-to-headset` body `{"headset":"quest3"}` -> `202 {"class_id","headset","state":"publishing"}`
   (a publish job started; idempotent while running) or `200 {"state":"queued"}` (already published, marked wanted; an older
   job record for this class and headset is cleared).
-  `409 {"error":{"code":"consent","details":{"blockers":[...]}}}` (a dancer's publication consent is missing),
-  `409 {"error":{"code":"blocked","details":{"blockers":[...]}}}` (any other blocker, e.g. `no film`, `no export yet`),
+  `409 {"error":{"code":"blocked","details":{"blockers":[...]}}}` (a blocker, e.g. `no film`, `no export yet`; consent is
+  never a blocker: `consent` is an informational record, owner decision 2026-11-26),
   `404 unknown_class|unknown_headset`.
 - `DELETE /v1/classes/<class_id>/headsets/<headset>` -> `200 {"class_id","headset","wanted":false}`
 
@@ -377,7 +379,7 @@ A wrong scope gives `403 {"error":{"code":"scope"}}`.
 
 - `GET /v1/headset/catalog` ->
   `{"schema":1,"headset":"quest3","tier":"quest_10k","generated_at":<unix>,"classes":[{"class_id","version","title","subtitle","capture","bytes","wanted":bool,"manifest_sha256"}]}`
-  (every class on the shelf, published for this headset's tier, whose take still has both dancers' publication consent).
+  (every class on the shelf published for this headset's tier).
 - `GET /v1/headset/manifest/<class_id>/<version>` -> manifest:
   `{"schema":1,"class_id","version","capture","tier","files":[{"path","sha256","size"}],"library_entry":{...}}`.
   `path` is relative to `hm_classes/<class_id>/`; `library_entry` has library.json entry fields with paths relative to the

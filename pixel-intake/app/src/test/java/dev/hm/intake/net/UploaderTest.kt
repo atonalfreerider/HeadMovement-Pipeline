@@ -1,6 +1,5 @@
 package dev.hm.intake.net
 
-import dev.hm.intake.model.Consent
 import dev.hm.intake.model.TakeForm
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -39,8 +38,7 @@ class UploaderTest {
     private fun form() = TakeForm(
         take = "class_20261126_1", leadName = "Lucas", leadStatureM = 1.80, followName = "Luiza", followStatureM = 1.65,
         level = "professional", category = "demo", date = "2026-11-26",
-        consentLead = Consent(true, false), consentFollow = Consent(true, true),
-        confirmedBy = "john", confirmedAtMs = 1_790_000_000_000, songTitle = "Song", songArtist = "Artist",
+        confirmedAtMs = 1_790_000_000_000, songTitle = "Song", songArtist = "Artist",
     )
 
     @Test fun healthAndWhoami() {
@@ -210,11 +208,15 @@ class UploaderTest {
         assertEquals(setOf("level", "category", "date"), dance.keyz())
         assertEquals("professional", dance.getString("level"))
         val c = b.getJSONObject("consent")
-        assertEquals(setOf("lead", "follow", "confirmed_by", "confirmed_at"), c.keyz())
-        assertEquals(setOf("cloud_processing", "publication"), c.getJSONObject("lead").keyz())
-        assertTrue(c.getJSONObject("lead").getBoolean("cloud_processing"))
-        assertFalse(c.getJSONObject("lead").getBoolean("publication"))
-        assertEquals("john", c.getString("confirmed_by"))
+        // owner attestation, sent automatically: all scopes true for both dancers
+        assertEquals(setOf("lead", "follow", "owner_attested", "confirmed_by", "confirmed_at"), c.keyz())
+        assertTrue(c.getBoolean("owner_attested"))
+        for (who in listOf("lead", "follow")) {
+            assertEquals(setOf("cloud_processing", "publication"), c.getJSONObject(who).keyz())
+            assertTrue(c.getJSONObject(who).getBoolean("cloud_processing"))
+            assertTrue(c.getJSONObject(who).getBoolean("publication"))
+        }
+        assertEquals("owner", c.getString("confirmed_by"))
         assertTrue(c.getString("confirmed_at").matches(Regex("^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$")))
         assertEquals(setOf("title", "artist"), b.getJSONObject("song").keyz())
 

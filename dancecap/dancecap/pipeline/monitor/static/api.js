@@ -25,7 +25,7 @@ async function parse(resp) {
 
 /**
  * A 403 that means "this window's credentials belong to an earlier server" (the token in the page or the session
- * cookie), as opposed to a business refusal (budget, consent, a typed confirmation). The server marks these with
+ * cookie), as opposed to a business refusal (budget, a typed confirmation). The server marks these with
  * details.auth; older servers only say so in the message.
  */
 export function isAuthError(err) {

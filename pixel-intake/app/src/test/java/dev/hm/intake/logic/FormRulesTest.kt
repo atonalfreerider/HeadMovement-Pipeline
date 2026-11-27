@@ -1,11 +1,8 @@
 package dev.hm.intake.logic
 
-import dev.hm.intake.model.Consent
 import dev.hm.intake.model.TakeForm
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
@@ -13,7 +10,7 @@ import java.time.LocalDate
 class FormRulesTest {
     private val ok = TakeForm(
         take = "class_20261126_1", leadName = "A", leadStatureM = 1.8, followName = "B", followStatureM = 1.6,
-        level = "novice", category = "lesson", consentLead = Consent(true), consentFollow = Consent(true), confirmedBy = "john",
+        level = "novice", category = "lesson",
     )
 
     private fun fields(f: TakeForm, n: Int = 2, bytes: Long = 1000) = FormRules.validate(f, n, bytes).map { it.field }
@@ -49,7 +46,6 @@ class FormRulesTest {
         assertEquals(listOf("dancers.lead.name"), fields(ok.copy(leadName = "  ")))
         assertEquals(listOf("dance.date"), fields(ok.copy(date = "26/11/2026")))
         assertEquals(emptyList<String>(), fields(ok.copy(date = "2026-11-26")))
-        assertEquals(listOf("consent.confirmed_by"), fields(ok.copy(confirmedBy = "")))
     }
 
     @Test fun clipLimits() {
@@ -60,15 +56,11 @@ class FormRulesTest {
         assertEquals(listOf("files"), fields(ok, bytes = FormRules.MAX_TOTAL_BYTES + 1))
     }
 
-    @Test fun consentGate() {
-        val none = ok.copy(consentLead = Consent(false), consentFollow = Consent(false))
-        assertTrue(FormRules.sendBlockedByConsent(none))
-        assertFalse(FormRules.canSend(none, 2, 1000))
-        assertEquals(emptyList<String>(), fields(none))   // the server would accept it
-        assertNotNull(FormRules.consentWarning(none))
-        val one = ok.copy(consentFollow = Consent(false))
-        assertTrue(FormRules.canSend(one, 2, 1000))
-        assertNotNull(FormRules.consentWarning(one))
-        assertNull(FormRules.consentWarning(ok))
+    @Test fun consentNeverGates() {
+        // nothing consent-related is asked for: a fresh form with only the dance fields filled can be sent
+        val fresh = TakeForm(take = "class_20261126_1", leadName = "A", leadStatureM = 1.8, followName = "B", followStatureM = 1.6)
+        assertEquals(emptyList<String>(), fields(fresh))
+        assertTrue(FormRules.canSend(fresh, 2, 1000))
+        assertFalse(FormRules.validate(fresh, 2, 1000).any { it.field.startsWith("consent") })
     }
 }

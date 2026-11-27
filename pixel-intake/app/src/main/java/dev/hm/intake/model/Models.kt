@@ -77,16 +77,6 @@ enum class BatchState(val wire: String) {
     }
 }
 
-data class Consent(val cloudProcessing: Boolean = false, val publication: Boolean = false) {
-    fun toWire(): JSONObject = JSONObject().put("cloud_processing", cloudProcessing).put("publication", publication)
-    fun toJson(): JSONObject = JSONObject().put("cloudProcessing", cloudProcessing).put("publication", publication)
-
-    companion object {
-        fun fromJson(o: JSONObject?) = if (o == null) Consent() else
-            Consent(o.optBoolean("cloudProcessing"), o.optBoolean("publication"))
-    }
-}
-
 data class TakeForm(
     val take: String = "",
     val leadName: String = "",
@@ -96,9 +86,6 @@ data class TakeForm(
     val level: String = "intermediate",
     val category: String = "demo",
     val date: String? = null,
-    val consentLead: Consent = Consent(),
-    val consentFollow: Consent = Consent(),
-    val confirmedBy: String = "",
     val confirmedAtMs: Long? = null,
     val songTitle: String? = null,
     val songArtist: String? = null,
@@ -108,8 +95,7 @@ data class TakeForm(
         .put("take", take).put("leadName", leadName).putOpt("leadStatureM", leadStatureM)
         .put("followName", followName).putOpt("followStatureM", followStatureM)
         .put("level", level).put("category", category).putOpt("date", date)
-        .put("consentLead", consentLead.toJson()).put("consentFollow", consentFollow.toJson())
-        .put("confirmedBy", confirmedBy).putOpt("confirmedAtMs", confirmedAtMs)
+        .putOpt("confirmedAtMs", confirmedAtMs)
         .putOpt("songTitle", songTitle).putOpt("songArtist", songArtist).put("wifiOnly", wifiOnly)
 
     companion object {
@@ -122,9 +108,6 @@ data class TakeForm(
             level = o.optString("level", "intermediate"),
             category = o.optString("category", "demo"),
             date = o.optStringOrNull("date"),
-            consentLead = Consent.fromJson(o.optJSONObject("consentLead")),
-            consentFollow = Consent.fromJson(o.optJSONObject("consentFollow")),
-            confirmedBy = o.optString("confirmedBy", ""),
             confirmedAtMs = o.optLongOrNull("confirmedAtMs"),
             songTitle = o.optStringOrNull("songTitle"),
             songArtist = o.optStringOrNull("songArtist"),

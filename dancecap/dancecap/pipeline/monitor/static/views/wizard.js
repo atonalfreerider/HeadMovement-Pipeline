@@ -18,7 +18,8 @@ const TAKE_RE = /^[a-z0-9][a-z0-9_]{0,47}$/;
 
 function blank() {
   const dancer = () => ({ name: "", stature: "", shoe: "sneakers", shoe_cm: "", description: "", portrait: null });
-  const consent = () => Object.fromEntries(SCOPES.map(([k]) => [k, k === "public_repo" ? false : "?"]));
+  // informational record, owner-attested (2026-11-26): every scope defaults to yes and nothing gates on it
+  const consent = () => Object.fromEntries(SCOPES.map(([k]) => [k, true]));
   return { step: 0, videos: [], soundtrack: null, take: "", takeEdited: false, source_mode: "reference", capture_type: "auto",
     folder: "", dancers: { lead: dancer(), follow: dancer() },
     dance: { level: "professional", category: "demo", song: "", artist: "", date: "", venue: "" },
@@ -344,26 +345,23 @@ export default {
     // ---------------------------------------------------------------------------------------------- step 5
     function stepConsent() {
       const c = w.consent;
-      const label = (v) => (v === true ? "yes" : v === false ? "no" : "?");
+      const label = (v) => (v === false ? "no" : "yes");
       const tri = (role, k) => {
-        const b = h("button", { type: "button", class: ["tri", c[role][k] === true ? "yes" : c[role][k] === false ? "no" : ""] }, label(c[role][k]));
-        b.addEventListener("click", () => { const v = c[role][k]; c[role][k] = v === true ? false : v === false ? "?" : true; draw(); });
+        const b = h("button", { type: "button", class: ["tri", c[role][k] === false ? "no" : "yes"] }, label(c[role][k]));
+        b.addEventListener("click", () => { c[role][k] = c[role][k] === false; draw(); });
         return b;
       };
       const rights = h("input", { type: "text", value: c.source_rights, placeholder: "who owns the footage / permission" });
       rights.addEventListener("input", () => { c.source_rights = rights.value; save(); });
       const bys = h("input", { type: "text", value: c.bystanders, placeholder: "bystanders visible? blurred?" });
       bys.addEventListener("input", () => { c.bystanders = bys.value; save(); });
-      const cloudOk = c.lead.cloud_processing === true && c.follow.cloud_processing === true;
       return h("div", { class: "card" },
-        h("p", { class: "muted" }, "Recorded in the take TOML [consent]. Click to cycle yes → no → ?. \"?\" blocks the stages that need that scope."),
+        h("p", { class: "muted" }, "Optional, informational record in the take TOML [consent]; nothing waits on it. Owner decision 2026-11-26: the dancers fully consent every time these videos are made, so every scope defaults to yes. Click to toggle yes / no."),
         h("table", { class: "tbl compact consent-tbl" },
           h("thead", null, h("tr", null, h("th", null, "dancer"), SCOPES.map(([, l]) => h("th", null, l)))),
           h("tbody", null, ["lead", "follow"].map((r) => h("tr", null,
             h("td", null, h("strong", null, r), " ", h("span", { class: "muted" }, w.dancers[r].name)),
             SCOPES.map(([k]) => h("td", null, tri(r, k))))))),
-        h("p", { class: cloudOk ? "good-text" : "warn-text" }, cloudOk ? "✓ cloud_processing: every pod stage may run on Runpod."
-          : "! cloud_processing is required for any Runpod stage (all heavy CV / neural work): without it the pipeline stops at the first pod stage."),
         h("div", { class: "form-grid" },
           h("label", { class: "field" }, h("span", null, "Source rights"), rights),
           h("label", { class: "field" }, h("span", null, "Bystanders"), bys)));
@@ -402,14 +400,13 @@ export default {
     function checklist() {
       const used = usedVideos();
       const ct = { set: used.filter((v) => v.type).length, sugg: used.filter((v) => !v.type && v.suggestion).length };
-      const cloudOk = w.consent.lead.cloud_processing === true && w.consent.follow.cloud_processing === true;
       const items = [
         [used.length > 0 && camsUnique(), `${used.length} video${used.length === 1 ? "" : "s"} used (${variantOf()} capture), camera ids unique`],
         [TAKE_RE.test(w.take) && !takeExists(), `take name "${w.take}"`],
         [true, w.soundtrack ? `soundtrack: ${w.soundtrack.name}` : "no soundtrack (clocks from the phones' own audio)", !w.soundtrack],
         [["lead", "follow"].every((r) => statureOk(w.dancers[r].stature)), `statures: ${["lead", "follow"].map((r) => { const v = parseStature(w.dancers[r].stature); return `${r} ${v ? v.toFixed(3) + " m" : "?"}`; }).join(", ")}`],
         [true, `camera types: ${ct.set} set by you, ${ct.sugg} suggested (confirm later in Video Review), ${used.length - ct.set - ct.sugg} unset`, ct.set < used.length],
-        [true, cloudOk ? "cloud_processing consent: yes for both dancers" : "cloud_processing consent missing: Runpod stages will wait", !cloudOk],
+        [true, "consent: owner-attested (informational record, never a gate)"],
       ];
       return h("ul", { class: "checklist" }, items.map(([ok, text, warn]) => h("li", null,
         h("span", { class: ok && !warn ? "good-text" : ok ? "warn-text" : "crit-text", "aria-hidden": "true" }, ok && !warn ? "✓" : ok ? "!" : "✕"), text)));

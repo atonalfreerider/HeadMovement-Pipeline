@@ -3,7 +3,7 @@ asked for ("I need to see picture side-by-sides"), built from what every render 
 compare/renders/<method>/ (views.json = the spec, appearance_compare.py spec).
 
     python -m dancecap.mono4d.appearance_compare compose [--take larissa_kadu_38]
-        [--steps sheets,metrics,jev,videos,check] [--allow-upload] [--best-splat M] [--best-hybrid M]
+        [--steps sheets,metrics,jev,videos,check] [--best-splat M] [--best-hybrid M]
 
 Methods (columns, in this order; a missing render is a labelled grey tile, never dropped):
     avatar             the CURRENT shipped avatar (offline render of the shipped texture; Unity adds hair cards)
@@ -1017,7 +1017,7 @@ def check_outputs(ctx: Ctx, comp: dict) -> dict:
 
 
 # ------------------------------------------------------------------------------------------------ driver
-def run_compose(take: str = TAKE, steps=("sheets", "metrics", "videos", "check"), allow_upload: bool = False,
+def run_compose(take: str = TAKE, steps=("sheets", "metrics", "videos", "check"), allow_upload: bool = True,
                 best_splat: str | None = None, best_hybrid: str | None = None, shuffles: int = 3,
                 workers: int = 4) -> dict:
     ctx = Ctx(take)

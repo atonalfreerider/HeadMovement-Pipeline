@@ -39,7 +39,8 @@
    - Pods, sessions and runs that something else started are only displayed.
    - Creating a pod is always two steps: **plan** (no side effects, returns a `plan_hash` and p50/p90 cost), then
      **run** with `{plan_hash, approve: {pods, max_cost_usd}}`.
-   - The server re-checks the budget gate from `PIPELINE_PROGRESS.md` section 8.3 and the consent gate.
+   - The server re-checks the budget gate from `PIPELINE_PROGRESS.md` section 8.3. There is no consent gate: owner
+     decision 2026-11-26, "I am working with the dancers to produce these videos. they are fully consenting every time we make these videos. remove any digital blocking".
 7. **Camera types.** The user sets one type per video. One JSON shape (`CameraType`) and one module
    (`dancecap.camera_types`) serve three places:
    - the new-capture wizard;
@@ -472,7 +473,7 @@ here instead" button appears only when the registry declares an alternative host
 11. **Privacy.**
     - Videos, narration audio, portraits, soundtracks and dancer data never leave the PC through the monitor. Pod
       uploads happen only through `remote_jobs` bundles in runs the user approved.
-    - The pod launch gate requires `consent.<role>.cloud_processing == true` for every dancer (TMR_SOMA_PLAN G0).
+    - `[consent]` is an informational, owner-attested record (2026-11-26); the pod launch does not gate on it.
     - The TypeSafe key is never touched. The narration tool's optional TypeSafe toggle keeps its own behaviour.
 12. **Public repo.** The Unity menu script and `Tools/PipelineMonitor.cmd` contain no absolute paths, user names,
     take names, dancer names or keys. Path overrides live in EditorPrefs or an environment variable.
@@ -590,9 +591,9 @@ New capture   1 Sources  >  2 Videos & camera types  >  3 Dancers  >  4 Dance  >
                song [______________] artist [______________] date [2026-11-02] venue [________]
                title preview: "Kadu + Larissa x <song>"
 5 CONSENT      per dancer: capture  fit_3d  ml_analysis  cloud_processing  name_shown  level_shown  publication  public_repo
-               lead        [x]      [x]     [?]          [x]               [?]         [?]          [?]          [ ] (off)
+               lead        [x]      [x]     [x]          [x]               [x]         [x]          [x]          [x]  (default: yes)
                source rights [__________]   bystanders [__________]
-               cloud_processing is required for any pod stage; "?" blocks the stages that need that scope.
+               informational, owner-attested record (2026-11-26): nothing gates on it.
 6 REVIEW       checklist (green/red) of the intake gates  +  takes/<take>.toml preview (read-only)  +  [Create take]
                -> writes the TOML, starts the probe stage, opens Videos to confirm camera types, then "Plan pipeline".
 ```
@@ -739,7 +740,6 @@ Plan: larissa_kadu_38 -> demo_export (resume)                                   
  POD SESSIONS   (example numbers: the PIPELINE_PROGRESS 8.6 projection of front + MAMMA + avatar chained on one pod)
   S1_front+S2_fit  A100 80GB PCIe community $1.19/h  upload 4.2 GB  181 / 321 min  $3.60 / $6.40  kill switch 340 min  max $6.80
  BUDGET   spent $19.94 + p90 $6.40 = $26.34  <=  cap $30 - reserve $2 = $28.00          OK (green)
- CONSENT  cloud_processing: lead yes, follow yes
  [x] I approve creating 1 paid pod (at most $6.80; it deletes itself after 340 min)
                                                    [Cancel]   [Dry-run bundle (no pod)]   [Run]
 ```
@@ -854,7 +854,7 @@ ALERTS     none
 | 400 | `bad_request` |
 | 403 | `forbidden` (host, token, origin) |
 | 404 | `not_found` |
-| 409 | `conflict` (already running), `budget_gate`, `consent_gate`, `camera_types_gate` |
+| 409 | `conflict` (already running), `budget_gate`, `camera_types_gate` |
 | 412 | `stale_etag`, `stale_plan` (the body carries the fresh object) |
 | 422 | `invalid` (`details.problems[]` = `{field, message}`) |
 | 423 | `locked` (`details.lock` = `gpu` or `unity`, `owner`) |
@@ -944,7 +944,7 @@ ALERTS     none
  "monitor": {"api": 1, "version": "1.0.0", "static_rev": "a1b2c3d4", "idle_exit_min": 20}}
 ```
 Alert `level` is one of `red`, `amber` or `info`. Alert `source` is one of `budget`, `pod`, `session`, `stage`,
-`camera_types`, `lock`, `consent` or `monitor`.
+`camera_types`, `lock` or `monitor`.
 
 **TakeSummary:**
 ```json
@@ -966,13 +966,15 @@ The `variant` is `multi`, `two` or `single`.
  "dance": {"level": "professional", "category": "demo", "song": "...", "artist": "...", "date": null, "venue": null},
  "dancers": {"lead": {"name": "Kadu", "stature_m": 1.727, "shoe_sole_m": 0.025, "description": "...", "portrait": false},
              "follow": {"name": "Larissa", "stature_m": 1.651, "shoe_sole_m": 0.025, "description": "...", "portrait": true}},
- "consent": {"lead": {"capture": true, "fit_3d": true, "ml_analysis": "?", "cloud_processing": "?", "...": "..."},
-             "follow": {"...": "..."}, "source_rights": "?", "bystanders": "?"},
+ "consent": {"lead": {"capture": true, "fit_3d": true, "ml_analysis": true, "cloud_processing": true, "...": "..."},
+             "follow": {"...": "..."}, "source_rights": "owner_attested", "bystanders": "owner_attested",
+             "owner_attested": true},
  "soundtrack": {"name": "Ficar Sem Você.mp3", "present": true},
  "window": [30.0333, 68.4333], "exclude": ["08"],
  "exports": [{"capture": "04_LarissaKaduDemo", "ok": true, "at": 1791399000.0}]}
 ```
-`consent` values are `true`, `false` or `"?"`.
+`consent` values are `true` or `false`; a scope not written down reads as `true` (owner attestation, 2026-11-26). It is
+an informational record: nothing gates on it.
 
 **Video:**
 ```json
@@ -1053,8 +1055,8 @@ The `variant` is `multi`, `two` or `single`.
  "dancers": {"lead": {"name": "...", "stature_m": 1.727, "shoe_sole_m": 0.025, "description": "...", "portrait": {"handle": "h-..."}},
              "follow": {"...": "..."}},
  "dance": {"level": "professional", "category": "demo", "song": "...", "artist": "...", "date": "2026-11-02", "venue": ""},
- "consent": {"lead": {"capture": true, "fit_3d": true, "ml_analysis": "?", "cloud_processing": true, "name_shown": "?",
-                      "level_shown": "?", "publication": "?", "public_repo": false},
+ "consent": {"lead": {"capture": true, "fit_3d": true, "ml_analysis": true, "cloud_processing": true, "name_shown": true,
+                      "level_shown": true, "publication": true, "public_repo": true},
              "follow": {"...": "..."}, "source_rights": "...", "bystanders": "..."}}
 ```
 - `source_mode` is `"reference"` (use in place) or `"copy"` (into `dances/<take>/`, local).
@@ -1132,7 +1134,7 @@ The response is `201 {"take", "toml_path", "toml_etag", "problems": [], "run": R
                "max_minutes": 340, "max_cost_usd": 6.8}],
  "totals": {"wall_s": {"p10": 9000, "p50": 11100, "p90": 19200}, "local_s": 900, "pod_cost_usd": {"p50": 3.6, "p90": 6.4}},
  "budget": {"spent": 19.94, "after_p50": 23.54, "after_p90": 26.34, "cap": 30.0, "reserve": 2.0, "gate": "ok"},
- "consent": {"cloud_processing": {"lead": true, "follow": true}, "ok": true},
+ "consent": {"cloud_processing": {"lead": true, "follow": true}, "ok": true, "owner_attested": true},  // informational, ok is always true
  "camera_type_band": {"unconfirmed": ["03", "05"], "p90_extra_pod_min": 14, "p90_extra_usd": 0.30},
  "warnings": ["MAMMA seam gate: p90 includes the full-fit fallback (P(fail) prior 0.5)"]}
 ```
@@ -1311,7 +1313,7 @@ static/style.css  icons.svg  manifest.webmanifest
 | 3 | `dancecap.camera_types`, Video Review, narration-tool camera panel | Owned-block round trip on copies of both take TOMLs: bytes are identical outside the blocks, `tomllib` parses, reserved keys are untouched, a concurrent write gives 412. Suggestions from the registry's `validation_larissa_kadu_38` values. |
 | 4 | wizard: picker, staging probe, TOML preview, create | A dry-run on the larissa_kadu sources gives a TOML that the tolerant reader loads. Statures parse (`5'8"` -> 1.727). An HEVC file offers a proxy. |
 | 5 | runs: `runwrap`, plan, local stage runs, stop, narration, export, Unity | `stop now` on a fake long run kills the child and runs `finally`. The narration tool opens in an app window and its microphone prompt appears. Export refuses with 423 while `work/unity.lock/` exists. |
-| 6 | pod launches through plan + approve | **Tested with `dry_run` and a fake `remote` only.** 412 on a stale plan, 409 on the budget gate (fake ledger with open rows), and a consent gate. |
+| 6 | pod launches through plan + approve | **Tested with `dry_run` and a fake `remote` only.** 412 on a stale plan, 409 on the budget gate (fake ledger with open rows). The consent gate was removed 2026-11-26 (owner decision); a test asserts it no longer blocks. |
 | 7 | `head-movement/Assets/Editor/PipelineMonitorMenu.cs`, `Tools/PipelineMonitor.cmd` | Unity compiles them. The menu opens the monitor. `git grep` in head-movement finds no absolute path, user name, take or dancer name. |
 
 **API tests** use the Flask test client, without a server:

@@ -630,7 +630,7 @@ def create_app(root: Path | None = None, probe_fn=None, launcher=None, port: int
 
 def _spec_from(d: dict) -> tuple[dict, list[dict], dict]:
     """The phone's submit body -> spec.json {dancers, dance, consent} (the analyze --spec / pipeline.intake format)
-    plus the consent confirmation, which goes to submit.json, not the spec."""
+    plus the (optional, informational) consent confirmation, which goes to submit.json, not the spec."""
     P: list[dict] = []
     dancers = {}
     din = d.get("dancers") if isinstance(d.get("dancers"), dict) else {}
@@ -648,21 +648,18 @@ def _spec_from(d: dict) -> tuple[dict, list[dict], dict]:
             dance["song"] = str(song["title"])[:120]
         if song.get("artist"):
             dance["artist"] = str(song["artist"])[:120]
+    # consent is an optional informational record (owner decision 2026-11-26: the dancers fully consent every time):
+    # nothing here is required, a missing or non-bool value is recorded as true (owner attestation), and an explicit
+    # false is kept as written. Nothing downstream gates on it.
     cin = d.get("consent") if isinstance(d.get("consent"), dict) else {}
     consent = {}
     for role in takes.ROLES:
         r = cin.get(role) if isinstance(cin.get(role), dict) else {}
-        for k in ("cloud_processing", "publication"):
-            if not isinstance(r.get(k), bool):
-                P.append({"field": f"consent.{role}.{k}", "message": "true or false"})
-        consent[role] = {"cloud_processing": r.get("cloud_processing") is True,
-                         "publication": r.get("publication") is True}
-    consent["source_rights"] = "?"
-    consent["bystanders"] = "?"
-    confirmed = {"confirmed_by": str(cin.get("confirmed_by") or "").strip()[:80] or None,
+        consent[role] = {k: r.get(k) is not False for k in ("cloud_processing", "publication")}
+    consent["source_rights"] = takes.OWNER_ATTESTED
+    consent["bystanders"] = takes.OWNER_ATTESTED
+    confirmed = {"confirmed_by": str(cin.get("confirmed_by") or "").strip()[:80] or takes.OWNER_ATTESTED,
                  "confirmed_at": str(cin.get("confirmed_at") or "").strip()[:40] or None}
-    if not confirmed["confirmed_by"]:
-        P.append({"field": "consent.confirmed_by", "message": "who confirmed the dancers' consent"})
     return {"dancers": dancers, "dance": dance, "consent": consent}, P, confirmed
 
 

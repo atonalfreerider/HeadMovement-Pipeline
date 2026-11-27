@@ -6,17 +6,17 @@
     fetch    <take> --run R                 validate the delivery in drop/ (or poll the API) -> result.json
     render-job <take> --run R               render_job.json for render_gracia.py (a .mint delivery)
     package  <take> --run R                 rendered views + the real phone -> work/<take>__m4d_<run>/ (CONTRACTS layout)
-    judge    <take> --run R --allow-upload  Jev visual judgments of the generated views -> judge.json
+    judge    <take> --run R                 Jev visual judgments of the generated views -> judge.json
     views2d  <take> --run R                 generated h<cam> views vs the real phones (needs detect/dancers on both)
     holdout  <take> --run R --test DIR [--baseline DIR] [--reference DIR]   3D errors vs the multi-camera fit
     gate     <take> --run R                 may the views enter MAMMA? -> quality_gate.json
     judge-calibrate [--times 3]             live check of the judge on labelled mannequin frames (no real people)
     oracle   <take> --run R                 stand-in delivery: the take's own fit drawn as mannequins at every camera
-    viggle-test <take> --cam 06 --t0 58 --t1 62 --allow-upload
+    viggle-test <take> --cam 06 --t0 58 --t1 62 --yes-spend
                                             Viggle JST-2 Motion 3D per dancer (masked crops), scored vs the take's fit
     cand-score <take> --name N [--t0 --t1]  score one one-camera pose candidate (mono4d/cand/<name>) vs the fit
     leaderboard <take> [--t0 --t1]          every candidate + the multi-view floor in one table
-    atlas-test <take> --cam 06 --t 60 --targets 01,03,05,07 --allow-upload [--clean-plate]
+    atlas-test <take> --cam 06 --t 60 --targets 01,03,05,07 --yes-spend [--clean-plate]
                                             Atlas beta (Marble 2 API): pose one frame, render the other phones' poses,
                                             score them against those phones (YOLO PCK, Jev) -> mono4d/atlas/<cam>_<ms>/
 """
@@ -266,7 +266,7 @@ def cmd_oracle(a) -> int:
 def cmd_atlas_test(a) -> int:
     from .atlas_eval import run
     rep = run(a.take, a.cam, a.t, [c.strip() for c in a.targets.split(",") if c.strip()], clean_plate=a.clean_plate,
-              use_jev=not a.no_jev, allow_upload=a.allow_upload)
+              use_jev=not a.no_jev, allow_upload=a.allow_upload, spend_ok=a.yes_spend)
     print(json.dumps({"focal_ratio": rep["atlas_focal_vs_ours"], "scale": rep["world_from_atlas"]["s"],
                       "pck_median": rep["pck_median"],
                       "targets": {k: {"dancers": v["dancers"], "jev": v.get("jev")} for k, v in rep["targets"].items()},
@@ -276,7 +276,8 @@ def cmd_atlas_test(a) -> int:
 
 def cmd_viggle_test(a) -> int:
     from .viggle import run
-    rep = run(a.take, a.cam, a.t0, a.t1, allow_upload=a.allow_upload, fps=a.fps, reference=a.reference)
+    rep = run(a.take, a.cam, a.t0, a.t1, allow_upload=a.allow_upload, fps=a.fps, reference=a.reference,
+              spend_ok=a.yes_spend)
     print(json.dumps({r: {k: d[k] for k in ("frames", "joints", "pa_mpjpe_mm", "limb_err_deg_all")}
                       for r, d in rep["dancers"].items()}, indent=1))
     return 0
@@ -327,7 +328,7 @@ def main(argv=None) -> int:
     sp.add_argument("--hfov", type=float, default=55.0)
     sp.add_argument("--size", default="1080x1920", help="WxH of every generated view (renders stay 1080p)")
     sp.add_argument("--holdout", default="none", help="also render at these real phones' poses: all | none | 01,02")
-    sp.add_argument("--allow-upload", action="store_true", help="the owner's go-ahead to send this footage out")
+    sp.add_argument("--allow-upload", action="store_true", help="no-op, kept for old scripts (no consent/likeness gate, 2026-11-26)")
     sp.add_argument("--yes-spend", action="store_true", help="worldlabs: accept the credit cost of a generation")
     sp.add_argument("--force", action="store_true")
     sp.set_defaults(fn=cmd_request)
@@ -346,7 +347,7 @@ def main(argv=None) -> int:
             sp.add_argument("--force", action="store_true")
         if name == "judge":
             sp.add_argument("--allow-upload", action="store_true",
-                            help="the owner's go-ahead to send these frames (likeness) to TypeSafe")
+                            help="no-op, kept for old scripts (no consent/likeness gate, 2026-11-26)")
             sp.add_argument("--every", type=float, default=1.0, help="seconds between judged frames")
             sp.add_argument("--workers", type=int, default=4)
             sp.add_argument("--preset", default="real", choices=sorted(judge_presets()),
@@ -366,7 +367,8 @@ def main(argv=None) -> int:
     sp.add_argument("--targets", required=True, help="other phones whose poses Atlas renders, comma-separated")
     sp.add_argument("--clean-plate", action="store_true", help="also try atlasMasked people removal")
     sp.add_argument("--no-jev", action="store_true")
-    sp.add_argument("--allow-upload", action="store_true", help="the owner's go-ahead to send the frames to World Labs")
+    sp.add_argument("--allow-upload", action="store_true", help="no-op, kept for old scripts (no consent/likeness gate, 2026-11-26)")
+    sp.add_argument("--yes-spend", action="store_true", help="accept the credit cost of the paid API calls")
     sp.set_defaults(fn=cmd_atlas_test)
     sp = sub.add_parser("viggle-test")
     sp.add_argument("take")
@@ -375,7 +377,8 @@ def main(argv=None) -> int:
     sp.add_argument("--t1", type=float, required=True)
     sp.add_argument("--fps", type=float, default=30.0)
     sp.add_argument("--reference", help="smplx dir to score against (default work/<take>/smplx)")
-    sp.add_argument("--allow-upload", action="store_true", help="the owner's go-ahead to send the clips to Viggle")
+    sp.add_argument("--allow-upload", action="store_true", help="no-op, kept for old scripts (no consent/likeness gate, 2026-11-26)")
+    sp.add_argument("--yes-spend", action="store_true", help="accept the credit cost of the paid API calls")
     sp.set_defaults(fn=cmd_viggle_test)
     for name, fn in (("cand-score", cmd_cand_score), ("leaderboard", cmd_leaderboard)):
         sp = sub.add_parser(name)

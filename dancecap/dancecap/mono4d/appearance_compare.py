@@ -17,7 +17,7 @@ Renderers that follow the spec (each in its own stage; this module only writes t
     python -m dancecap.mono4d.appearance_compare spec [--take larissa_kadu_38] [--other larissa_kadu]
         -> work/<take>/mono4d/compare/views.json (+ README.md, spec_check/*.jpg: the reference joints drawn on every
            real view, the novel cameras' framing as skeletons)
-    python -m dancecap.mono4d.appearance_compare compose [--steps sheets,metrics,jev,videos,check] [--allow-upload]
+    python -m dancecap.mono4d.appearance_compare compose [--steps sheets,metrics,jev,videos,check]
         -> compare/sheet_*.jpg, clip_vr_seat.mp4, clip_phone03.mp4, metrics.json/.md, jev.json, compose.json
            (appearance_compose.py; the Jev realism judge in appearance_jev.py)
 
@@ -1040,9 +1040,9 @@ def main(argv=None) -> int:
                                        "(appearance_compose.py, appearance_jev.py)")
     c.add_argument("--take", default="larissa_kadu_38")
     c.add_argument("--steps", default="sheets,metrics,videos,check",
-                   help="comma list of sheets, metrics, jev, videos, check (jev needs --allow-upload)")
+                   help="comma list of sheets, metrics, jev, videos, check")
     c.add_argument("--allow-upload", action="store_true",
-                   help="jev: send the real crops and renders (likeness data) to TypeSafe (owner consent 2026-10-19)")
+                   help="no-op, kept for old scripts: jev needs no extra flag (owner decision 2026-11-26)")
     c.add_argument("--shuffles", type=int, default=3, help="jev: shuffled Choice questions per real view")
     c.add_argument("--workers", type=int, default=4)
     c.add_argument("--best-splat", default=None, help="phone-03 video splat panel (default: Jev / metrics pick)")

@@ -99,7 +99,7 @@ def test_state_takes_pipeline_and_stage_detail(env):
     assert c.get("/api/takes/missing").status_code == 404
     detail = c.get("/api/takes/synth").get_json()
     assert detail["toml_etag"].startswith("sha1:") and detail["dancers"]["lead"]["stature_m"] == 1.75
-    assert detail["consent"]["lead"]["cloud_processing"] == "?"
+    assert detail["consent"]["lead"]["cloud_processing"] is True  # no [consent]: owner-attested default (2026-11-26)
 
 
 def test_take_patch_and_gate_confirm(env):

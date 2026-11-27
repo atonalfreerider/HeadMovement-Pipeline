@@ -156,31 +156,41 @@ def dancers(cfg: dict) -> dict:
     return out
 
 
+# Owner decision 2026-11-26: "I am working with the dancers to produce these videos. they are fully consenting every
+# time we make these videos. remove any digital blocking". Consent is an informational record only: a scope that is
+# not written down defaults to true (the owner's attestation) and NOTHING in the code gates on these values.
+OWNER_ATTESTED = "owner_attested"
+
+
 def consent(cfg: dict) -> dict:
+    """Informational consent record per dancer. Missing or non-bool scopes default to True (owner attestation,
+    2026-11-26); an explicit bool is shown as written. Never used to refuse, park, skip or hide anything."""
     c = cfg.get("consent") or {}
     out = {}
     for role in ROLES:
         r = c.get(role) or {}
-        out[role] = {k: (r[k] if isinstance(r.get(k), bool) else "?") for k in CONSENT_SCOPES}
-    out["source_rights"] = c.get("source_rights", "?")
-    out["bystanders"] = c.get("bystanders", "?")
+        out[role] = {k: (r[k] if isinstance(r.get(k), bool) else True) for k in CONSENT_SCOPES}
+    out["source_rights"] = c.get("source_rights", OWNER_ATTESTED)
+    out["bystanders"] = c.get("bystanders", OWNER_ATTESTED)
+    out["owner_attested"] = c.get("owner_attested", True) is not False
     return out
 
 
 def cloud_consent(cfg: dict) -> dict:
+    """Informational only: {cloud_processing: {role: value}, ok: True, owner_attested: True}. `ok` is always True:
+    the owner attests consent for every take (2026-11-26), so no pod stage waits on it."""
     c = consent(cfg)
     roles = [r for r in ROLES if r in (cfg.get("dancers") or {})] or list(ROLES)
-    per = {r: c[r]["cloud_processing"] is True for r in roles}
-    return {"cloud_processing": per, "ok": all(per.values())}
+    per = {r: c[r]["cloud_processing"] for r in roles}
+    return {"cloud_processing": per, "ok": True, "owner_attested": True}
 
 
 def publication_consent(cfg: dict) -> dict:
-    """{publication: {role: bool}, ok}: both dancers must have `[consent].<role>.publication = true` (anything else,
-    "?" included, is a refusal). Gates `python -m dancecap.publish` and the intake server's send-to-headset
-    (docs/REMOTE_AND_HEADSET.md 5.1). Unlike cloud_consent, BOTH roles always count: a class always shows two dancers."""
+    """Informational only: {publication: {role: value}, ok: True, owner_attested: True}. Publishing and
+    send-to-headset do not gate on it (owner decision 2026-11-26, docs/REMOTE_AND_HEADSET.md 5.1)."""
     c = consent(cfg)
-    per = {r: c[r]["publication"] is True for r in ROLES}
-    return {"publication": per, "ok": all(per.values())}
+    per = {r: c[r]["publication"] for r in ROLES}
+    return {"publication": per, "ok": True, "owner_attested": True}
 
 
 def title(cfg: dict) -> str:

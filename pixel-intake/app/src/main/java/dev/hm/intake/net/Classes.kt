@@ -5,19 +5,6 @@ import org.json.JSONObject
 
 /** Wire types for GET /v1/classes and GET /v1/headsets (REMOTE_AND_HEADSET.md §11). */
 
-/** Publication consent: true, false or "?" (not recorded). */
-enum class Tri { YES, NO, UNKNOWN;
-    val label: String get() = when (this) { YES -> "yes"; NO -> "no"; UNKNOWN -> "?" }
-
-    companion object {
-        fun parse(v: Any?): Tri = when (v) {
-            true, "true" -> YES
-            false, "false" -> NO
-            else -> UNKNOWN
-        }
-    }
-}
-
 data class HeadsetJob(val state: String, val label: String, val started: Double)
 
 enum class HeadsetStatus(val label: String) {
@@ -48,9 +35,7 @@ data class ClassInfo(
     val subtitle: String,
     val created: Double,
     val hasSplats: Boolean,
-    val leadPublication: Tri,
-    val followPublication: Tri,
-    val publishable: Boolean,
+    /** Non-consent reasons the class is not ready for a headset yet (no film, no export ...); empty when ready. */
     val blockers: List<String>,
     val headsets: Map<String, ClassHeadset>,
 )
@@ -77,10 +62,8 @@ object ClassesWire {
     private fun JSONArray?.objs(): List<JSONObject> = if (this == null) emptyList() else List(length()) { getJSONObject(it) }
     private fun JSONArray?.strs(): List<String> = if (this == null) emptyList() else List(length()) { optString(it) }
 
-    private fun publication(consent: JSONObject?, who: String): Tri {
-        val o = consent?.optJSONObject(who) ?: return Tri.UNKNOWN
-        return if (!o.has("publication") || o.isNull("publication")) Tri.UNKNOWN else Tri.parse(o.get("publication"))
-    }
+    /** Consent never blocks anything on the phone; drop any consent reason an older server still reports. */
+    fun withoutConsent(blockers: List<String>): List<String> = blockers.filterNot { it.contains("consent", ignoreCase = true) }
 
     fun parseClass(o: JSONObject): ClassInfo {
         val hs = o.optJSONObject("headsets")
@@ -90,7 +73,6 @@ object ClassesWire {
             val job = h.optJSONObject("job")?.let { j -> HeadsetJob(j.optString("state"), j.optString("label"), j.optDouble("started", 0.0)) }
             heads[name] = ClassHeadset(h.optBoolean("wanted"), h.str("published_version"), h.str("installed_version"), job)
         }
-        val consent = o.optJSONObject("consent")
         return ClassInfo(
             classId = o.getString("class_id"),
             take = o.optString("take"),
@@ -99,10 +81,7 @@ object ClassesWire {
             subtitle = o.optString("subtitle"),
             created = o.optDouble("created", 0.0),
             hasSplats = o.optBoolean("has_splats"),
-            leadPublication = publication(consent, "lead"),
-            followPublication = publication(consent, "follow"),
-            publishable = o.optBoolean("publishable"),
-            blockers = o.optJSONArray("blockers").strs(),
+            blockers = withoutConsent(o.optJSONArray("blockers").strs()),
             headsets = heads,
         )
     }

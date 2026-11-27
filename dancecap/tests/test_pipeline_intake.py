@@ -60,7 +60,9 @@ def test_create_writes_a_take_the_backend_reads(root, tmp_path):
     assert cfg["name"] == "couple_demo" and cfg["alignment"] == "../work/couple_demo/clock/alignment.json"
     assert cfg["dancers"]["lead"]["stature_m"] == 1.727 and cfg["dancers"]["follow"]["stature_m"] == 1.65
     assert cfg["dancers"]["follow"]["shoe_sole_m"] == 0.0 and cfg["dance"]["level"] == "intermediate"
-    assert cfg["consent"]["lead"]["cloud_processing"] is True and cfg["consent"]["follow"]["cloud_processing"] == "?"
+    # unspecified consent scopes are recorded as the owner's attestation (true), never "?" (owner decision 2026-11-26)
+    assert cfg["consent"]["lead"]["cloud_processing"] is True and cfg["consent"]["follow"]["cloud_processing"] is True
+    assert cfg["consent"]["owner_attested"] is True
     assert cfg["cameras"]["01"] == {**cfg["cameras"]["01"], "file": "01-cam.mp4", "mount": "tripod", "zoom": False,
                                     "source": "user"}
     assert "mount" not in cfg["cameras"]["03"]  # no type given: the probe suggestion / review fills it in

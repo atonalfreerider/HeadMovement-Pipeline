@@ -84,7 +84,7 @@ def _ready_for_front(root):
     touch(w / "intake.json", text=json.dumps({"labels_reviewed_at": time.time()}))
 
 
-def test_pod_sessions_need_approval_consent_and_budget(root, monkeypatch):
+def test_pod_sessions_need_approval_and_budget_not_consent(root, monkeypatch):
     _ready_for_front(root)
     p = planmod.make_plan("synth", {"target": "dancers_sam", "scope": "only"})
     step = p["steps"][0]
@@ -102,9 +102,11 @@ def test_pod_sessions_need_approval_consent_and_budget(root, monkeypatch):
         planmod.revalidate("synth", p["plan_hash"], None, dry_run=False)
     assert e.value.code == "conflict"
     ok_approve = {"pods": 1, "max_cost_usd": sess["max_cost_usd"]}
-    with pytest.raises(planmod.ApprovalError) as e:  # the synthetic take records no cloud consent
-        planmod.revalidate("synth", p["plan_hash"], ok_approve, dry_run=False)
-    assert e.value.code == "consent_gate"
+    # consent is never a gate (owner decision 2026-11-26): the synthetic take records no [consent] at all, the plan
+    # carries no consent warning, and the approved plan is accepted
+    assert p["consent"]["ok"] is True and not any("consent" in w for w in p["warnings"])
+    ok_plan = planmod.revalidate("synth", p["plan_hash"], ok_approve, dry_run=False)
+    assert ok_plan["approved"]["pods"] == 1
     dry = planmod.revalidate("synth", p["plan_hash"], None, dry_run=True)  # a dry run needs no approval
     assert dry["dry_run"] is True and "approved" not in dry
     # without the approval the orchestrator never starts a session: blocked, rc 3, no process at all
@@ -122,14 +124,24 @@ def test_budget_gate_refuses_over_cap(root, monkeypatch):
         [{"pod_id": "zzzz9999", "cost_per_hr": 1.0, "created_ts": 0, "deleted_ts": 1, "cost": 29.9}]))
     p = planmod.make_plan("synth", {"target": "dancers_sam", "scope": "only"})
     assert p["budget"]["gate"] == "over_cap"
-    cfg_path = root / "takes" / "synth.toml"
-    cfg_path.write_text(cfg_path.read_text() + '\n[consent]\nlead = { cloud_processing = true }\n'
-                                               'follow = { cloud_processing = true }\n')
     p = planmod.make_plan("synth", {"target": "dancers_sam", "scope": "only"})
     planmod.save(p)
     with pytest.raises(planmod.ApprovalError) as e:
         planmod.revalidate("synth", p["plan_hash"], {"pods": 1, "max_cost_usd": 99}, dry_run=False)
     assert e.value.code == "budget_gate"
+
+
+def test_explicit_false_consent_does_not_block_pods(root):
+    _ready_for_front(root)
+    cfg_path = root / "takes" / "synth.toml"
+    cfg_path.write_text(cfg_path.read_text() + '\n[consent]\nlead = { cloud_processing = false }\n'
+                                               'follow = { cloud_processing = false }\n')
+    p = planmod.make_plan("synth", {"target": "dancers_sam", "scope": "only"})
+    assert p["consent"]["ok"] is True and not any("consent" in w for w in p["warnings"])
+    planmod.save(p)
+    (sess,) = p["sessions"]
+    fresh = planmod.revalidate("synth", p["plan_hash"], {"pods": 1, "max_cost_usd": sess["max_cost_usd"]}, dry_run=False)
+    assert fresh["approved"]["pods"] == 1
 
 
 def test_dry_run_orders_stages_and_starts_nothing(root, monkeypatch):

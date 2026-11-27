@@ -8,7 +8,8 @@ from _pipeline_fixtures import make_take
 CAPTURE = "07_Synth"
 CONSENT_OK = '\n[consent]\nlead = { publication = true, cloud_processing = true }\n' \
              'follow = { publication = true, cloud_processing = true }\n'
-CONSENT_HALF = '\n[consent]\nlead = { publication = true }\nfollow = { publication = "?" }\n'
+# an explicit "no" for one dancer: informational only, it never blocks publishing (owner decision 2026-11-26)
+CONSENT_HALF = '\n[consent]\nlead = { publication = true }\nfollow = { publication = false }\n'
 
 
 def write_wav(p: Path, seconds: float = 12.0, rate: int = 8000) -> Path:

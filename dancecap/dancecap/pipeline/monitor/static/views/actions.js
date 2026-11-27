@@ -45,7 +45,7 @@ function runLink(run) {
 
 /**
  * planDialog(app, take, {target, scope, mode}) — POST /plan has no side effects; the Run button needs an explicit
- * approval checkbox whenever the plan creates pods, and the server re-checks hash, budget and consent.
+ * approval checkbox whenever the plan creates pods, and the server re-checks hash and budget (consent is never a gate).
  */
 export async function planDialog(app, take, init = {}) {
   let snap;
@@ -144,7 +144,6 @@ export async function planDialog(app, take, init = {}) {
     const maxCost = sessions.reduce((a, s) => a + (s.max_cost_usd || 0), 0);
     const maxMin = sessions.reduce((a, s) => Math.max(a, s.max_minutes || 0), 0);
     const gate = (p.budget || {}).gate || "ok";
-    const consentOk = !sessions.length || (p.consent || {}).ok !== false;
     const band = p.camera_type_band || {};
     replace(out,
       h("div", { class: "row" },
@@ -194,10 +193,6 @@ export async function planDialog(app, take, init = {}) {
             h("td", { class: "num" }, s.max_minutes ? `${s.max_minutes} min` : "–"),
             h("td", { class: "num" }, fmtUSD(s.max_cost_usd)))))))] : null,
       h("div", { style: { marginTop: "14px" } }, budgetGauge(budgetFromState(app.state && app.state.budget, p), { title: "Budget with this plan" })),
-      sessions.length ? h("div", { class: ["row", consentOk ? "good-text" : "crit-text"], style: { marginTop: "10px" } },
-        consentOk ? "✓ cloud_processing consent recorded for every dancer"
-          : ["✕ cloud_processing consent is not recorded as yes for every dancer: pod stages cannot start. ",
-            h("button", { class: "btn small", onclick: async () => { await consentDialog(app, take); replan(); } }, "Record consent…")]) : null,
       band.unconfirmed && band.unconfirmed.length ? h("div", { class: "row warn-text", style: { marginTop: "6px" } },
         `! ${band.unconfirmed.length} camera type${band.unconfirmed.length > 1 ? "s" : ""} unconfirmed (${band.unconfirmed.join(", ")}): p90 priced as handheld + zoom`,
         band.p90_extra_pod_min ? ` (+${Math.round(band.p90_extra_pod_min)} pod-min, +${fmtUSD(band.p90_extra_usd)})` : "",
@@ -223,13 +218,11 @@ export async function planDialog(app, take, init = {}) {
     const sessions = p.sessions || [];
     const gate = (p.budget || {}).gate || "ok";
     const todo = (p.steps || []).filter((s) => s.action === "run" || s.action === "rerun_stale");
-    const consentOk = !sessions.length || (p.consent || {}).ok !== false;
     let why = null;
     if (pending) why = "re-planning…";
     else if (p.what_if) why = "what-if plans are dry-run only";
     else if (!todo.length) why = "nothing to run: every stage of this plan is done";
     else if (sessions.length && gate === "over_cap") why = "over the cap";
-    else if (sessions.length && !consentOk) why = "cloud_processing consent missing";
     else if (sessions.length && !approve) why = "tick the approval to create pods";
     else if (sessions.length && gate === "over_reserve" && !approveOver) why = "tick the over-reserve approval";
     dlg.setActions([
@@ -415,14 +408,14 @@ export async function consentDialog(app, take) {
   const roles = Object.keys(d.dancers || { lead: 1, follow: 1 });
   const c = JSON.parse(JSON.stringify(d.consent || {}));
   for (const r of roles) c[r] = c[r] || {};
-  const cycle = (v) => (v === true ? false : v === false ? "?" : true);
-  const label = (v) => (v === true ? "yes" : v === false ? "no" : "?");
+  const cycle = (v) => (v === false ? true : false);   // informational record: yes <-> no (unset counts as yes)
+  const label = (v) => (v === false ? "no" : "yes");
   const btn = (role, k) => {
-    const b = h("button", { type: "button", class: ["tri", c[role][k] === true ? "yes" : c[role][k] === false ? "no" : ""] }, label(c[role][k]));
+    const b = h("button", { type: "button", class: ["tri", c[role][k] === false ? "no" : "yes"] }, label(c[role][k]));
     b.addEventListener("click", () => {
       c[role][k] = cycle(c[role][k]);
       b.textContent = label(c[role][k]);
-      b.className = "tri " + (c[role][k] === true ? "yes" : c[role][k] === false ? "no" : "");
+      b.className = "tri " + (c[role][k] === false ? "no" : "yes");
     });
     return b;
   };
@@ -432,7 +425,7 @@ export async function consentDialog(app, take) {
     openDialog({
       title: `Consent — ${take}`, wide: true,
       body: h("div", { class: "wiz-body" },
-        h("p", { class: "muted" }, "Recorded in the take TOML [consent]. cloud_processing = yes is required before any Runpod stage; \"?\" blocks the stages that need that scope. Click to cycle yes → no → ?."),
+        h("p", { class: "muted" }, "An informational record in the take TOML [consent]; nothing waits on it. Owner decision 2026-11-26: the dancers fully consent every time these videos are made, so every scope defaults to yes. Click to toggle yes / no."),
         h("table", { class: "tbl compact consent-tbl" },
           h("thead", null, h("tr", null, h("th", null, "dancer"), SCOPES.map(([, l]) => h("th", null, l)))),
           h("tbody", null, roles.map((r) => h("tr", null,

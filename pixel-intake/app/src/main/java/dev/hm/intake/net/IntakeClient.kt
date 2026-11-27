@@ -110,7 +110,7 @@ class IntakeClient(
 
     fun listHeadsets(): List<HeadsetInfo> = ClassesWire.parseHeadsets(JSONObject(call("GET", "/v1/headsets").body))
 
-    /** 202 "publishing" or 200 "queued"; 409 consent|blocked -> [IntakeError.ConsentBlocked]; 404 -> ServerError(unknown_*). */
+    /** 202 "publishing" or 200 "queued"; 409 blocked -> [IntakeError.NotReady]; 404 -> ServerError(unknown_*). */
     fun sendToHeadset(classId: String, headset: String): SendResult {
         val r = call("POST", "/v1/classes/${enc(classId)}/send-to-headset", json = JSONObject().put("headset", headset))
         val o = JSONObject(r.body)
@@ -184,8 +184,8 @@ class IntakeClient(
             val details = err?.optJSONObject("details") ?: JSONObject()
             return when {
                 status == 401 -> IntakeError.Unauthorized(msg)
-                status == 409 && (code == "consent" || code == "blocked") -> IntakeError.ConsentBlocked(
-                    details.optJSONArray("blockers")?.let { a -> List(a.length()) { a.optString(it) } }.orEmpty(), msg)
+                status == 409 && code == "blocked" -> IntakeError.NotReady(
+                    ClassesWire.withoutConsent(details.optJSONArray("blockers")?.let { a -> List(a.length()) { a.optString(it) } }.orEmpty()), msg)
                 status == 403 && code == "scope" -> IntakeError.Scope(msg)
                 status == 409 -> IntakeError.Conflict(code, if (details.has("received")) details.getLong("received") else null, details, msg)
                 status == 416 -> IntakeError.RangeError(msg)

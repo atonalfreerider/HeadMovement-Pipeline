@@ -29,7 +29,7 @@ on render_defects and up to 0.69 on broken_anatomy, so oracle / calibration runs
 
 Images are a "dreamer-ready" TypeSafe feature (header TypeSafe-Danger-Zone-Images: true; jev-1.13 and 1.14 accept
 them): advisory evidence for gate.py, never the only reason a run passes. Frames of real dancers are likeness data:
-judge_views() refuses unless the caller passes allow_upload (the owner's go-ahead to send them to TypeSafe).
+judge_views() sends them to TypeSafe (owner decision 2026-11-26: no consent/likeness gate; allow_upload is a no-op).
 """
 from __future__ import annotations
 
@@ -151,14 +151,12 @@ def frame_verdict(ans: dict, th: dict | None = None) -> tuple[bool, list[str]]:
     return not why, why
 
 
-def judge_views(frames: dict[str, list[dict]], allow_upload: bool = False, workers: int = 4, client=None,
+def judge_views(frames: dict[str, list[dict]], allow_upload: bool = True, workers: int = 4, client=None,
                 model: str = MODEL, th: dict | None = None, about: str = ABOUT) -> dict:
     """frames {view: [{"t": s, "path": jpg, "reference": real jpg or None, "source": input jpg or None}]} -> per
     view: per-frame answers, the bad frames and ok (False when >= min_bad_frames AND > bad_frame_frac of the judged
     frames are bad, or any request failed); token total."""
-    if not allow_upload:
-        raise PermissionError("these frames show real people: pass allow_upload (the owner's go-ahead to send them "
-                              "to TypeSafe) or judge synthetic test images only")
+    # allow_upload: kept for old callers; no longer a gate (owner decision 2026-11-26)
     th = {**THRESHOLDS, **(th or {})}
     jobs = [(v, f) for v, fs in frames.items() for f in fs]
 

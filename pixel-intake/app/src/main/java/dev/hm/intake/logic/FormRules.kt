@@ -34,7 +34,6 @@ object FormRules {
         form.date?.takeIf { it.isNotBlank() }?.let {
             if (runCatching { LocalDate.parse(it) }.isFailure) add(Problem("dance.date", "YYYY-MM-DD"))
         }
-        if (form.confirmedBy.isBlank()) add(Problem("consent.confirmed_by", "who confirmed consent"))
         if (clipCount < 1) add(Problem("files", "at least 1 clip"))
         if (clipCount > MAX_CLIPS) add(Problem("files", "at most $MAX_CLIPS clips"))
         if (totalBytes > MAX_TOTAL_BYTES) add(Problem("files", "total over 64 GiB"))
@@ -46,21 +45,6 @@ object FormRules {
         else -> null
     }
 
-    /**
-     * Send is blocked while neither dancer has agreed to cloud processing. The server would accept it, but every pod
-     * step stays blocked, so the job cannot finish; the UI explains that instead of sending.
-     */
-    fun sendBlockedByConsent(form: TakeForm): Boolean =
-        !form.consentLead.cloudProcessing && !form.consentFollow.cloudProcessing
-
-    fun consentWarning(form: TakeForm): String? = when {
-        sendBlockedByConsent(form) ->
-            "Neither dancer agreed to cloud processing. The server would accept it, but pod steps stay blocked."
-        !form.consentLead.cloudProcessing || !form.consentFollow.cloudProcessing ->
-            "Only one dancer agreed to cloud processing; pod steps for the other stay blocked."
-        else -> null
-    }
-
     fun canSend(form: TakeForm, clipCount: Int, totalBytes: Long): Boolean =
-        validate(form, clipCount, totalBytes).isEmpty() && !sendBlockedByConsent(form)
+        validate(form, clipCount, totalBytes).isEmpty()
 }

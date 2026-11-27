@@ -1,6 +1,6 @@
 """Viggle JST-2 Motion 3D (video -> skeletal animation) as a one-camera pose candidate, scored against a multi-phone fit.
 
-    python -m dancecap.mono4d viggle-test larissa_kadu_38 --cam 06 --t0 58 --t1 62 --allow-upload [--fps 30]
+    python -m dancecap.mono4d viggle-test larissa_kadu_38 --cam 06 --t0 58 --t1 62 --yes-spend [--fps 30]
 
 API (docs.viggle.ai, V1): POST https://apis.viggle.ai/v1/motions (multipart: motion_video, type=glb, target_fps,
 enable_smoothing) -> poll GET /v1/motions/{id} until ready -> GET /v1/motions/{id}/export?download_type=glb -> signed
@@ -321,10 +321,11 @@ def dancer_clip(work: Path, cam: str, t0: float, t1: float, pid: int, out: Path,
     return {"frames": len(sel), "fps": fps, "t_first": times[0], "crop": [x0, y0, x1, y1]}
 
 
-def run(take: str, cam: str, t0: float, t1: float, allow_upload: bool = False, fps: float = 30.0,
-        reference: Path | None = None, client: ViggleClient | None = None) -> dict:
-    if not allow_upload:
-        raise PermissionError("viggle-test uploads the dancers' video to Viggle: pass --allow-upload")
+def run(take: str, cam: str, t0: float, t1: float, allow_upload: bool = True, fps: float = 30.0,
+        reference: Path | None = None, client: ViggleClient | None = None, spend_ok: bool = False) -> dict:
+    # allow_upload: kept for old callers; no longer a gate (owner decision 2026-11-26). spend_ok is the cost gate.
+    if not spend_ok:
+        raise PermissionError("Viggle motions cost credits (5 credits = $0.05 per source second); pass --yes-spend")
     from ..take import PACKAGE_ROOT
     from .holdout import load_fit
     work = PACKAGE_ROOT / "work" / take

@@ -1,11 +1,11 @@
-"""Plans: what a run would do, with time, pod cost, budget and consent - computed with no side effects.
+"""Plans: what a run would do, with time, pod cost and budget - computed with no side effects.
 
 A plan (PIPELINE_MONITOR 7.3 `Plan`) lists every stage of the requested scope with an action:
   run | rerun_stale | skip_done | blocked (a human gate, a stage not built yet, a lock, already running) | n/a
 pod stages grouped into their sessions (S1_front, S2_fit, S_room) with p50/p90 minutes and dollars
 (upload is billed GPU time), the budget launch gate (spent + worst case of running pods + p90 of the new sessions
-<= cap; over cap - reserve needs an explicit flag), the cloud-processing consent of every dancer, and the camera-type
-band (unconfirmed cameras are priced as handheld + zoom at p90).
+<= cap; over cap - reserve needs an explicit flag), the informational consent record (never a gate: owner decision
+2026-11-26), and the camera-type band (unconfirmed cameras are priced as handheld + zoom at p90).
 
 The plan hash covers the steps, the sessions, the prices and the mtimes of the take TOML and the steps' outputs, so a
 plan approved in the UI is refused (412) when anything changed. Only a plan can lead to a pod: the server starts the
@@ -154,7 +154,7 @@ def _steps(take: str, req: dict, by: dict, vstages: list[dict], vby: dict, scope
         extra = sid not in scope  # only here because the pod job runs it
         assumed_note = None
         if assume and st == "blocked" and s.get("runnable") in ("local", "session"):
-            assumed_note, st = x.get("status_reason") or "needs you", "ready"  # e.g. a consent or camera-type gate
+            assumed_note, st = x.get("status_reason") or "needs you", "ready"  # e.g. a camera-type gate
         if extra and not all(by[d]["status"] in satisfied or d in rerun_ids for d in s["deps"]):
             continue  # its inputs are not ready: the job's task fails fast on the pod (warning below)
         after = [d for d in s["deps"] if d in rerun_ids]
@@ -359,7 +359,8 @@ def make_plan(take: str, request: dict, now: float | None = None) -> dict:
         bud.update(after_p90=gate["after_p90"], gate=gate["gate"], running_worst=gate["running_worst"])
         bud["after_p50"] = round(bud["spent"] + p50_cost, 2)
     cfg = ctx["cfg"]
-    consent = takes.cloud_consent(cfg) if sessions else {"cloud_processing": {}, "ok": True}
+    # informational record only: ok is always True (owner decision 2026-11-26), nothing gates on it
+    consent = takes.cloud_consent(cfg) if sessions else {"cloud_processing": {}, "ok": True, "owner_attested": True}
     unconf = [t["cam"] for t in ctx["types"] if t["state"] != "confirmed"]
     band = {"unconfirmed": unconf, "p90_extra_pod_min": 0, "p90_extra_usd": 0.0}
     loc = next((st for st in run_steps if st["stage"] == "cam_loc"), None)
@@ -390,8 +391,6 @@ def make_plan(take: str, request: dict, now: float | None = None) -> dict:
         warnings.append(f"budget: p90 ${bud['after_p90']:.2f} would exceed the cap ${bud['cap']:.2f}")
     elif bud["gate"] == "over_reserve":
         warnings.append(f"budget: p90 ${bud['after_p90']:.2f} is over cap - reserve")
-    if sessions and not consent["ok"]:
-        warnings.append("consent: cloud_processing is not recorded as true for every dancer ([consent] in the take TOML)")
     # root causes: blocked steps not merely waiting "after" another blocked step, that hold back something in scope
     in_scope = {st["stage"] for st in steps if st["action"] not in ("n/a", "skip_done")}
     blocking = [st for st in steps if st["action"] == "blocked" and not str(st.get("reason", "")).startswith("after ")
@@ -466,7 +465,7 @@ class ApprovalError(PermissionError):
 
 
 def revalidate(take: str, h: str, approve: dict | None, dry_run: bool, run_id: str | None = None) -> dict:
-    """POST runs: recompute the plan; refuse when stale, unapproved, over budget or without consent. The approval is
+    """POST runs: recompute the plan; refuse when stale, unapproved or over budget. The approval is
     bound to `run_id` (the run the server is about to start): the orchestrator honours it for that run only, once."""
     old = load(h)
     if old is None or old.get("take") != take:
@@ -496,9 +495,6 @@ def revalidate(take: str, h: str, approve: dict | None, dry_run: bool, run_id: s
         if a_pods != n or a_cost + 1e-6 < need:
             raise ApprovalError("conflict", f"this plan creates {n} paid pod session(s) costing at most ${need:.2f}: "
                                             "approve exactly that", {"pods": n, "max_cost_usd": need})
-        if not fresh["consent"]["ok"]:
-            raise ApprovalError("consent_gate", "cloud_processing consent is missing for a dancer",
-                                fresh["consent"])
         g = fresh["budget"]["gate"]
         if g == "over_cap":
             raise ApprovalError("budget_gate", "the p90 cost would exceed the Runpod cap", fresh["budget"])

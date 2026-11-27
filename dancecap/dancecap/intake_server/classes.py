@@ -33,7 +33,6 @@ def register(app, I, ok, body, ApiError):  # noqa: N803 - the app's names
 
     send_lock = threading.Lock()
     ref_cache: dict[str, tuple] = {}
-    consent_cache: dict[str, tuple] = {}   # class_id -> (take TOML mtime_ns, still publishable)
 
     # ------------------------------------------------------------------ helpers
     def headset_rec(name: str) -> dict | None:
@@ -81,23 +80,11 @@ def register(app, I, ok, body, ApiError):  # noqa: N803 - the app's names
                 return c
         return None
 
-    def consent_now(class_id: str) -> bool:
-        """Both dancers' publication consent, as the take TOML says right now (cached by its mtime): a class whose
-        consent was withdrawn after it was published is never served to a headset again."""
-        sig = pub.consent_signature(class_id)
-        hit = consent_cache.get(class_id)
-        if hit and hit[0] == sig and sig is not None:
-            return hit[1]
-        okay = sig is not None and not pub.consent_blockers(class_id, pub.take_cfg(class_id))
-        consent_cache[class_id] = (sig, okay)
-        return okay
-
     def catalog_for(tier: str) -> dict[str, dict]:
         out = {}
         for cid, tiers in pub.read_shelf().items():
             e = (tiers or {}).get(tier) if isinstance(tiers, dict) else None
-            if pub.CLASS_RE.match(cid) and isinstance(e, dict) and pub.VERSION_RE.match(str(e.get("version") or "")) \
-                    and consent_now(cid):
+            if pub.CLASS_RE.match(cid) and isinstance(e, dict) and pub.VERSION_RE.match(str(e.get("version") or "")):
                 out[cid] = e
         return out
 
@@ -167,10 +154,6 @@ def register(app, I, ok, body, ApiError):  # noqa: N803 - the app's names
         h = headset_rec(name)
         if not h:
             raise ApiError(404, "unknown_headset", "no such headset (pair it on the PC: intake_server pair-headset)")
-        consent = [b for b in c["blockers"] if b.startswith(("publication consent", "no take file"))]
-        if consent:
-            raise ApiError(409, "consent", "both dancers must have publication consent",
-                           {"blockers": c["blockers"]})
         if c["blockers"]:
             raise ApiError(409, "blocked", "this class cannot be published yet", {"blockers": c["blockers"]})
         answer = {"class_id": class_id, "headset": name}

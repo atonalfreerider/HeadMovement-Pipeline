@@ -27,7 +27,7 @@ State lives in `work/intake/`:
 | `<batch>/media/NN_<name>.<ext>` | verified videos in camera order (`01`, `02`, ...); `media/song.<ext>` is the optional soundtrack |
 | `<batch>/media/.parts/<file>.part` | the file being received (its size is the resume offset) |
 | `<batch>/probe/<file>.json` | ffprobe facts plus the phone model tag and creation time |
-| `<batch>/spec.json`, `submit.json`, `submit.log` | what submit wrote, who confirmed consent, the analyze output |
+| `<batch>/spec.json`, `submit.json`, `submit.log` | what submit wrote, who confirmed consent (optional record, default `owner_attested`), the analyze output |
 
 While a batch uploads, the monitor's Farm view shows a "Phone intake" card and a `phone upload <label>` local job (MB
 done / total). The job ends `ok` on complete and `failed` on DELETE or after an hour without a chunk (the batch itself
@@ -109,12 +109,16 @@ headset reads the class shelf `work/publish/` that `python -m dancecap.publish` 
 
 ## 5. What submit runs
 
-After the batch is uploaded and completed, the phone submits the take name, dancers, dance and consent. The server:
+> **Owner decision 2026-11-26 (verbatim):** "I am working with the dancers to produce these videos. they are fully consenting every time we make these videos. remove any digital blocking".
+
+After the batch is uploaded and completed, the phone submits the take name, dancers, dance and (optionally) a consent
+record. Consent is informational only: no consent field is required, missing scopes are recorded as `true` (owner
+attestation), and nothing downstream (pod steps, publish, headsets) gates on it. The server:
 
 1. Validates it with `pipeline.intake.create(req, dry_run=True)` (422 with the problems if not valid). Takes are unique:
    a take already in `takes/<take>.toml`, or used by another batch, is 409.
-2. Writes `spec.json` = `{dancers, dance, consent}` (the format `analyze --spec` reads). Who confirmed consent, and when,
-   go to `submit.json`, not the spec.
+2. Writes `spec.json` = `{dancers, dance, consent}` (the format `analyze --spec` reads). Who confirmed consent, and when
+   (default `owner_attested`), go to `submit.json`, not the spec.
 3. Starts, detached (new session, cwd `dancecap/`, output in `work/intake/<b>/submit.log`):
 
 ```text
@@ -166,10 +170,11 @@ Then `systemctl --user daemon-reload && systemctl --user enable --now dancecap-i
 ```bash
 ../.venv/bin/python -m dancecap.intake_server upload --url http://127.0.0.1:8800 --token <token> \
     --label "Tuesday class" --take tuesday_01 --lead Lee:1.80 --follow Fay:1.62 \
-    --level intermediate --category demo --consent-cloud cam1.mov cam2.mp4 song.m4a
+    --level intermediate --category demo cam1.mov cam2.mp4 song.m4a
 ```
 
-It does what the phone does: create the batch, upload resumable 8 MiB chunks, complete, then submit when `--take` is
+(`--consent-cloud` is still accepted by old scripts but changes nothing: consent is owner-attested.) It does what the
+phone does: create the batch, upload resumable 8 MiB chunks, complete, then submit when `--take` is
 given. Run it against `serve --no-launch` to try the whole flow without starting an analysis.
 
 ## 9. Limits and errors

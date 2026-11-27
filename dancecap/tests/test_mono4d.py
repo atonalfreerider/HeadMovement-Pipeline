@@ -323,9 +323,7 @@ def test_worldlabs_provider_flow_with_mock_http(tmp_path):
     raw = httpx.Client(transport=httpx.MockTransport(store))
     prov = providers.WorldLabsProvider(rd, {"poll_s": 0}, http=http, raw=raw)
     req = providers.load_request(rd)
-    with pytest.raises(PermissionError, match="go-ahead"):
-        prov.submit(req, spend_ok=True)
-    req.allow_upload = True
+    req.allow_upload = False   # no consent/likeness gate (owner decision 2026-11-26): only the spend gate refuses
     with pytest.raises(PermissionError, match="credits"):
         prov.submit(req)
     job = prov.submit(req, spend_ok=True)
@@ -384,10 +382,8 @@ def test_frame_verdict_decisive_vs_advisory():
     assert not ok and why == ["same_pose 0.20"]
 
 
-def test_judge_views_policy_and_consent(tmp_path):
+def test_judge_views_policy_no_consent_gate(tmp_path):
     frames = {v: [{"t": i, "path": str(_img(tmp_path / f"{v}_{i}.jpg"))} for i in range(10)] for v in ("v00", "v01")}
-    with pytest.raises(PermissionError):
-        judge.judge_views(frames)
     # v01: one bad frame of ten -> kept (>= 2 bad frames AND > 15 % drop a view); v00: three bad -> dropped
     bad = {("v00", 0), ("v00", 4), ("v00", 7), ("v01", 3)}
     lookup = {}
@@ -406,7 +402,7 @@ def test_judge_views_policy_and_consent(tmp_path):
 
     judge.judge_frame = fake_frame
     try:
-        rep = judge.judge_views(frames, allow_upload=True, client=client, workers=2)
+        rep = judge.judge_views(frames, client=client, workers=2)   # no allow_upload needed (2026-11-26)
     finally:
         judge.judge_frame = orig
     assert rep["views"]["v00"]["bad"] == 3 and not rep["views"]["v00"]["ok"]
@@ -542,3 +538,17 @@ def test_cut_input_video_keeps_every_frame(tmp_path):
     assert providers.video_info(tmp_path / "in" / "06.mp4")["frames"] == len(sel)
     assert json.loads((tmp_path / "in" / "06.times.json").read_text())["t"] == pytest.approx(sel.tolist())
     assert not any((tmp_path / "in").glob("_*"))  # the temporary sequence folder is gone
+
+
+def test_viggle_atlas_need_spend_ok_only():
+    """Viggle and Atlas are paid APIs: the only gate is the cost (--yes-spend), never consent/likeness."""
+    from dancecap.mono4d import atlas_eval, viggle
+
+    class _NoCall:
+        def __getattr__(self, name):
+            raise AssertionError(f"client.{name} must not be touched without spend_ok")
+
+    with pytest.raises(PermissionError, match="--yes-spend"):
+        viggle.run("nope", "06", 0.0, 1.0, allow_upload=True, client=_NoCall())
+    with pytest.raises(PermissionError, match="--yes-spend"):
+        atlas_eval.run("nope", "06", 0.0, ["01"], allow_upload=True, client=_NoCall())

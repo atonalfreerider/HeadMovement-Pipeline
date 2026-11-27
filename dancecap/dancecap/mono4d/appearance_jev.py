@@ -17,7 +17,7 @@ For every real view of views.json (18: phone 03 x 6 instants = the held-out phon
 Images: judge.prepare_image (upright baseline JPEG, longest side <= 1024, both sides >= 280), sent as assets in
 extra_body with the header TypeSafe-Danger-Zone-Images (judge.py's convention). Raw answers -> compare/jev.json, the
 images -> compare/jev/<view>/ (likeness data stays in work/). Owner consent 2026-10-19: "it's fine to use any images and
-likenesses - this is an open collaboration"; the caller still has to pass allow_upload.
+likenesses - this is an open collaboration"; no allow_upload flag is needed (owner decision 2026-11-26).
 Price: jev-1.13 / 1.14 bill input tokens only, $0.042 per million (docs.typesafe.ai/models, read 2026-10-19).
 """
 from __future__ import annotations
@@ -248,10 +248,8 @@ def summarise(rows: list[dict], ctx: Ctx) -> dict:
     return out
 
 
-def run_jev(ctx: Ctx, allow_upload: bool = False, shuffles: int = 3, workers: int = 4, limit: int | None = None) -> dict:
-    if not allow_upload:
-        raise PermissionError("the jev step sends real photos and renders of the dancers to TypeSafe: pass "
-                              "--allow-upload (owner consent 2026-10-19)")
+def run_jev(ctx: Ctx, allow_upload: bool = True, shuffles: int = 3, workers: int = 4, limit: int | None = None) -> dict:
+    # allow_upload: kept for old callers; no longer a gate (owner decision 2026-11-26)
     from ..judgments import client as _client
     client = _client()
     imgs = prepare_images(ctx)

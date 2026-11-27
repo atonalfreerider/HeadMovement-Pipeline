@@ -6,7 +6,7 @@ it (the key is read by dancecap.judgments.client and never printed). Nothing her
 (adapters / config / geom are imported inside the functions that need them).
 
     python -m dancecap.sides.crops make      --take <t> [--plan plan.json]        # crops/*.jpg + crops/index.json
-    python -m dancecap.sides.crops ask       --take <t> --allow-upload [--set calib|target|all]   # Jev -> crops/jev_rows.json (cached)
+    python -m dancecap.sides.crops ask       --take <t> [--set calib|target|all]   # Jev -> crops/jev_rows.json (cached)
     python -m dancecap.sides.crops looksheet --take <t>                            # 2x2 sheets for the agent's look -> crops/look/
     python -m dancecap.sides.crops calibrate --take <t>                            # accuracy per question -> crops/calibration.json
     python -m dancecap.sides.crops write     --take <t>                            # -> sides/crops.json (the decide contract)
@@ -516,14 +516,12 @@ def load_cache(p: Path) -> dict:
     return out
 
 
-def judge(rows: list, folder: Path, allow_upload: bool = False, which: tuple = QUESTIONS, client=None, cfg: CropCfg | None = None,
+def judge(rows: list, folder: Path, allow_upload: bool = True, which: tuple = QUESTIONS, client=None, cfg: CropCfg | None = None,
           cache: Path | None = None) -> dict:
     """Jev on every crop row ({"id", "file"}) -> {id: answers}; answers cached by image sha256 (+ questions, model, ABOUT) so a re-run
-    sends nothing. Real dancers: refuses unless allow_upload (the owner's go-ahead, 2026-10-19). Failed requests are reported."""
+    sends nothing. allow_upload is a no-op (owner decision 2026-11-26: the dancers consent). Failed requests are reported."""
     from concurrent.futures import ThreadPoolExecutor
     cfg = cfg or CropCfg()
-    if not allow_upload:
-        raise PermissionError("the crops show real people: pass allow_upload (the owner's go-ahead to send them to TypeSafe)")
     cache = Path(cache) if cache else Path(folder) / "jev_cache.jsonl"
     got = load_cache(cache)
     jobs, out, keys = [], {}, {}
@@ -1117,7 +1115,7 @@ def main(argv=None) -> int:
     ap.add_argument("--take", required=True)
     ap.add_argument("--plan", type=Path, default=None)
     ap.add_argument("--set", default="all", choices=["all", "calib", "target"])
-    ap.add_argument("--allow-upload", action="store_true", help="ask: send the crops (real dancers) to TypeSafe (owner's go-ahead)")
+    ap.add_argument("--allow-upload", action="store_true", help="no-op, kept for old scripts (no consent/likeness gate, 2026-11-26)")
     ap.add_argument("--force", action="store_true")
     ap.add_argument("--n", type=int, default=6)
     ap.add_argument("--group", default=None, help="sheet: only crops of plan groups starting with this")

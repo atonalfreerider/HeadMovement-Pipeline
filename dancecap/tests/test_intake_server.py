@@ -306,6 +306,36 @@ def submit_body(take="demo_class_01", **over):
     return b
 
 
+def test_submit_needs_no_consent_input(env, clips):
+    """Owner decision 2026-11-26: consent is optional, informational metadata. A submit without any consent object
+    (no booleans, no confirmed_by) is accepted and recorded as the owner's attestation; an explicit false is kept."""
+    _upload_all(env, [clips["a"], clips["b"], clips["song"]])
+    env.req("post", "/v1/batches/batch0001/complete")
+    body = submit_body()
+    del body["consent"]
+    r = env.req("post", "/v1/batches/batch0001/submit", json=body)
+    assert r.status_code == 202, r.get_json()
+    assert len(env.launched) == 1
+    spec = json.loads((env.iroot / "batch0001" / "spec.json").read_text())
+    for role in ("lead", "follow"):
+        assert spec["consent"][role] == {"cloud_processing": True, "publication": True}
+    sub = json.loads((env.iroot / "batch0001" / "submit.json").read_text())
+    assert sub["confirmed_by"] == "owner_attested"
+    assert not any("consent" in w for w in r.get_json()["warnings"])
+
+
+def test_submit_keeps_explicit_false_consent_as_record(env, clips):
+    _upload_all(env, [clips["a"], clips["b"], clips["song"]])
+    env.req("post", "/v1/batches/batch0001/complete")
+    body = submit_body()
+    body["consent"] = {"lead": {"cloud_processing": False}, "follow": {"publication": "maybe"}}
+    r = env.req("post", "/v1/batches/batch0001/submit", json=body)
+    assert r.status_code == 202, r.get_json()
+    spec = json.loads((env.iroot / "batch0001" / "spec.json").read_text())
+    assert spec["consent"]["lead"] == {"cloud_processing": False, "publication": True}
+    assert spec["consent"]["follow"] == {"cloud_processing": True, "publication": True}
+
+
 def test_submit_validates_writes_spec_and_never_approves_pods(env, clips):
     _upload_all(env, [clips["a"], clips["b"], clips["song"]])
     assert env.req("post", "/v1/batches/batch0001/submit", json=submit_body()).status_code == 409   # not complete
@@ -474,14 +504,14 @@ def test_reference_upload_client_against_live_waitress(env, clips, capsys):
         url = f"http://127.0.0.1:{server.effective_port}"
         rc = cli.main(["upload", "--url", url, "--token", env.token, "--label", "live", "--take", "live_take",
                        "--lead", "Lee:1.80", "--follow", "Fay:1.62", "--level", "intermediate", "--category", "demo",
-                       "--consent-cloud", str(clips["a"]), str(clips["b"]), str(clips["song"])])
+                       str(clips["a"]), str(clips["b"]), str(clips["song"])])
         out = capsys.readouterr().out
         assert rc == 0, out
         assert '"state": "submitted"' in out and '"http": 202' in out
         assert len(env.launched) == 1 and "--yes" not in env.launched[0]["argv"]
         # a second run of the same files: same batch id, already submitted -> same answer, no second launch
         rc = cli.main(["upload", "--url", url, "--token", env.token, "--label", "live", "--take", "live_take",
-                       "--lead", "Lee:1.80", "--follow", "Fay:1.62", "--consent-cloud",
+                       "--lead", "Lee:1.80", "--follow", "Fay:1.62",
                        str(clips["a"]), str(clips["b"]), str(clips["song"])])
         assert rc == 0 and len(env.launched) == 1
     finally:

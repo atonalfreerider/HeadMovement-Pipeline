@@ -14,7 +14,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -38,7 +37,6 @@ import dev.hm.intake.logic.FormRules
 import dev.hm.intake.logic.Warnings
 import dev.hm.intake.model.Batch
 import dev.hm.intake.model.BatchState
-import dev.hm.intake.model.Consent
 import kotlinx.coroutines.delay
 
 @Composable
@@ -83,10 +81,10 @@ private fun DraftForm(vm: AppViewModel, b: Batch) {
     Text("Total ${fmtBytes(clips.sumOf { it.size })}", style = MaterialTheme.typography.bodySmall)
 
     OutlinedTextField(f.take, { v -> upd { it.copy(take = v.trim()) } }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Take id") })
-    DancerFields("Lead", f.leadName, f.leadStatureM, f.consentLead,
-        { v -> upd { it.copy(leadName = v) } }, { v -> upd { it.copy(leadStatureM = v) } }, { v -> upd { it.copy(consentLead = v) } })
-    DancerFields("Follow", f.followName, f.followStatureM, f.consentFollow,
-        { v -> upd { it.copy(followName = v) } }, { v -> upd { it.copy(followStatureM = v) } }, { v -> upd { it.copy(consentFollow = v) } })
+    DancerFields("Lead", f.leadName, f.leadStatureM,
+        { v -> upd { it.copy(leadName = v) } }, { v -> upd { it.copy(leadStatureM = v) } })
+    DancerFields("Follow", f.followName, f.followStatureM,
+        { v -> upd { it.copy(followName = v) } }, { v -> upd { it.copy(followStatureM = v) } })
     Text("Level")
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         FormRules.LEVELS.forEach { l -> FilterChip(f.level == l, { upd { it.copy(level = l) } }, label = { Text(l) }) }
@@ -98,13 +96,11 @@ private fun DraftForm(vm: AppViewModel, b: Batch) {
     OutlinedTextField(f.date ?: "", { v -> upd { it.copy(date = v.ifBlank { null }) } }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Date YYYY-MM-DD") })
     OutlinedTextField(f.songTitle ?: "", { v -> upd { it.copy(songTitle = v.ifBlank { null }) } }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Song title (optional)") })
     OutlinedTextField(f.songArtist ?: "", { v -> upd { it.copy(songArtist = v.ifBlank { null }) } }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Song artist (optional)") })
-    OutlinedTextField(f.confirmedBy, { v -> upd { it.copy(confirmedBy = v) } }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Consent confirmed by") })
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("Wi-Fi only", Modifier.weight(1f))
         Switch(f.wifiOnly, { v -> upd { it.copy(wifiOnly = v) } })
     }
     problems.forEach { Text("${it.field}: ${it.message}", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-    FormRules.consentWarning(f)?.let { Text(it, color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.bodySmall) }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(enabled = FormRules.canSend(f, clips.size, clips.sumOf { it.size }), onClick = { vm.send(b.batchId) }) { Text("Send to pipeline") }
         OutlinedButton(onClick = { vm.discardDraft(b.batchId); vm.selectedBatch.value = null }) { Text("Discard") }
@@ -113,8 +109,8 @@ private fun DraftForm(vm: AppViewModel, b: Batch) {
 
 @Composable
 private fun DancerFields(
-    role: String, name: String, stature: Double?, consent: Consent,
-    onName: (String) -> Unit, onStature: (Double?) -> Unit, onConsent: (Consent) -> Unit,
+    role: String, name: String, stature: Double?,
+    onName: (String) -> Unit, onStature: (Double?) -> Unit,
 ) {
     var st by remember(role) { mutableStateOf(stature?.toString() ?: "") }
     Text(role, style = MaterialTheme.typography.titleSmall)
@@ -122,10 +118,6 @@ private fun DancerFields(
         OutlinedTextField(name, onName, Modifier.weight(2f), singleLine = true, label = { Text("Name") })
         OutlinedTextField(st, { v -> st = v; onStature(v.replace(',', '.').toDoubleOrNull()) }, Modifier.weight(1f), singleLine = true,
             label = { Text("Height m") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
-    }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Checkbox(consent.cloudProcessing, { onConsent(consent.copy(cloudProcessing = it)) }); Text("cloud processing")
-        Checkbox(consent.publication, { onConsent(consent.copy(publication = it)) }); Text("publication")
     }
 }
 

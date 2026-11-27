@@ -33,9 +33,10 @@ class ClassesParsingTest {
         val cs = ClassesWire.parseClasses(JSONObject(classesJson))
         assertEquals(listOf("class_20261126_1", "class_20261120_1"), cs.map { it.classId })
         val old = cs[1]
-        assertFalse(old.hasSplats); assertFalse(old.publishable)
-        assertEquals(Tri.YES, old.leadPublication); assertEquals(Tri.UNKNOWN, old.followPublication)
-        assertEquals(listOf("publication consent missing for follow", "no export yet"), old.blockers)
+        assertFalse(old.hasSplats)
+        // consent reasons from an older server are dropped; real readiness blockers stay
+        assertEquals(listOf("no export yet"), old.blockers)
+        assertEquals(emptyList<String>(), cs[0].blockers)
         val q = old.headsets.getValue("quest3")
         assertNull(q.publishedVersion); assertNull(q.installedVersion); assertNull(q.job)
         assertEquals(HeadsetStatus.NOT_SENT, q.status)
@@ -44,7 +45,6 @@ class ClassesParsingTest {
 
     @Test fun headsetStatuses() {
         val c = ClassesWire.parseClasses(JSONObject(classesJson))[0]
-        assertEquals(Tri.NO, c.followPublication)
         assertEquals(HeadsetStatus.ON_HEADSET, c.headsets.getValue("quest3").status)
         assertEquals(HeadsetStatus.WAITING, c.headsets.getValue("quest_b").status)
         assertEquals(HeadsetStatus.PUBLISHING, c.headsets.getValue("quest_c").status)
@@ -56,9 +56,10 @@ class ClassesParsingTest {
         assertEquals(HeadsetStatus.ON_HEADSET, stale.status)
     }
 
-    @Test fun missingConsentIsUnknown() {
-        val c = ClassesWire.parseClass(JSONObject("""{"class_id":"x","created":1,"consent":{"lead":{}},"headsets":{}}"""))
-        assertEquals(Tri.UNKNOWN, c.leadPublication); assertEquals(Tri.UNKNOWN, c.followPublication)
+    @Test fun consentOnlyBlockersMeanReady() {
+        val c = ClassesWire.parseClass(JSONObject("""{"class_id":"x","created":1,"consent":{"lead":{}},"publishable":false,
+            "blockers":["publication consent missing for lead"],"headsets":{}}"""))
+        assertEquals(emptyList<String>(), c.blockers)
         assertEquals("x", c.title)
     }
 
@@ -75,12 +76,9 @@ class ClassesParsingTest {
     }
 
     @Test fun errorMapping() {
-        val e = IntakeClient.toError(409, """{"error":{"code":"consent","message":"m","details":{"blockers":["publication consent missing for follow"]}}}""")
-        assertTrue(e is IntakeError.ConsentBlocked)
-        assertEquals(listOf("publication consent missing for follow"), (e as IntakeError.ConsentBlocked).blockers)
-        val blocked = IntakeClient.toError(409, """{"error":{"code":"blocked","message":"m","details":{"blockers":["no film"]}}}""")
-        assertTrue(blocked is IntakeError.ConsentBlocked)
-        assertEquals(listOf("no film"), (blocked as IntakeError.ConsentBlocked).blockers)
+        val blocked = IntakeClient.toError(409, """{"error":{"code":"blocked","message":"m","details":{"blockers":["no film","publication consent missing"]}}}""")
+        assertTrue(blocked is IntakeError.NotReady)
+        assertEquals(listOf("no film"), (blocked as IntakeError.NotReady).blockers)
         assertTrue(IntakeClient.toError(403, """{"error":{"code":"scope","message":"headset token"}}""") is IntakeError.Scope)
         val other = IntakeClient.toError(403, """{"error":{"code":"forbidden","message":"guard"}}""")
         assertTrue(other is IntakeError.ServerError)
@@ -92,7 +90,7 @@ class ClassesParsingTest {
 
     private val server = FakeIntakeServer().apply {
         addHeadset("quest3")
-        addClass("class_a", 100.0, publishable = false, blockers = listOf("publication consent missing for follow"))
+        addClass("class_a", 100.0, publishable = false, blockers = listOf("no export yet"))
         addClass("class_b", 200.0)
         addClass("class_c", 150.0, published = "0123456789ab")
     }
@@ -113,8 +111,8 @@ class ClassesParsingTest {
         assertEquals(200, q.httpStatus); assertEquals("queued", q.state)
         assertEquals(HeadsetStatus.WAITING, client.listClasses().first { it.classId == "class_c" }.headsets.getValue("quest3").status)
 
-        try { client.sendToHeadset("class_a", "quest3"); fail() } catch (e: IntakeError.ConsentBlocked) {
-            assertEquals(listOf("publication consent missing for follow"), e.blockers)
+        try { client.sendToHeadset("class_a", "quest3"); fail() } catch (e: IntakeError.NotReady) {
+            assertEquals(listOf("no export yet"), e.blockers)
         }
         try { client.sendToHeadset("nope", "quest3"); fail() } catch (e: IntakeError.ServerError) {
             assertEquals(404, e.status); assertEquals("unknown_class", e.code)
