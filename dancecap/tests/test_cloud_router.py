@@ -31,7 +31,9 @@ CATALOG = [row("NVIDIA GeForce RTX 4090", 24, 0.34, 0.69),
 def cfg(tmp_path):
     vol = tmp_path / "farm_volume.json"
     vol.write_text(json.dumps({"id": "vol1", "dc": "EU-RO-1", "name": "hm-farm"}))
-    return load_config(path=tmp_path / "none.json", override={"runpod": {"volume_file": str(vol)}})
+    # the cost mechanics below are tested with waiting valued at $0; the speed-first default has its own tests
+    return load_config(path=tmp_path / "none.json", override={"runpod": {"volume_file": str(vol)},
+                                                              "time_value_usd_per_hr": 0.0})
 
 
 def fake_sh(balance=200.0, whoami_rc=0, new_rc=0, remotes="hmdrive:\n", heartbeat=None, calls=None):
@@ -260,7 +262,7 @@ def test_colab_prefers_fewer_units(cfg):
     a100 = next(o for o in p.offers if o.gpu == "A100-40")
     assert a100.feasible and a100.units > p.choice.units and a100.minutes < p.choice.minutes
     cfg["time_value_usd_per_hr"] = 10.0
-    assert R.plan(job, provider="colab", cfg=cfg, providers=providers(cfg)).choice.gpu in ("A100-40", "A100-80")
+    assert R.plan(job, provider="colab", cfg=cfg, providers=providers(cfg)).choice.gpu == "G4"   # the fastest Colab card once time counts
 
 
 def test_runpod_feasible_means_pod_session_accepts(cfg, monkeypatch):
@@ -454,3 +456,47 @@ def test_colab_ssh_identity(tmp_path, monkeypatch):
         (tmp_path / ".ssh" / n).write_text("k")
     assert cp.ssh_identity({}) == str(tmp_path / ".ssh" / "runpod_dancecap")
     assert cp.ssh_identity({"colab": {"ssh_identity": "/x/key"}}) == "/x/key"
+
+
+def test_default_policy_is_speed_first(tmp_path):
+    """Owner 2026-11-26: speed first, slightly balanced with cost; G4 is on AI Pro; every feasible offer gets a try."""
+    vol = tmp_path / "farm_volume.json"
+    vol.write_text(json.dumps({"id": "vol1", "dc": "EU-RO-1", "name": "hm-farm"}))
+    cfg = load_config(path=tmp_path / "none.json", override={"runpod": {"volume_file": str(vol)}})
+    assert cfg["time_value_usd_per_hr"] == 20.0 and "G4" in cfg["colab"]["accelerators"] and cfg["max_tries"] == 0
+    p = R.plan(SAM31, cfg=cfg, providers=providers(cfg, sh=fake_sh(balance=600)))
+    assert p.choice.provider == "colab" and p.choice.gpu == "G4"          # fastest feasible card
+    assert "time valued at $20/h" in R.explain(p)
+    # G4 out of units: the next fastest, not the cheapest (a 4090 beats Colab L4 at 3x the wall time)
+    p = R.plan(SAM31, cfg=cfg, providers=providers(cfg, sh=fake_sh(balance=12)))
+    assert p.choice.gpu != "L4"
+    # H100 stays an AI Ultra GPU
+    h = CP.ColabProvider(dict(cfg, colab=dict(cfg["colab"], accelerators=["H100"])), sh=fake_sh(), cache_index={},
+                         now=lambda: NOW, use_cached_status=False).offers(SAM31)
+    assert not h[0].feasible and "AI Ultra" in h[0].why
+
+
+def test_session_tries_every_feasible_offer(cfg):
+    import contextlib
+    cfg["max_tries"] = 0
+    tried = []
+
+    class Never:
+        def __init__(self, n):
+            self.n = n
+
+        def offers(self, job):
+            from dancecap.cloud.base import Offer
+            return [Offer(self.n, f"loc{i}", f"gpu{i}", 1.0, 10 + i, 1.0 + i) for i in range(6)]
+
+        @contextlib.contextmanager
+        def session(self, job, offer):
+            tried.append(offer.gpu)
+            if offer.gpu != "gpu5":
+                raise ProviderUnavailable("no GPU")
+            yield types.SimpleNamespace()
+
+    cfg["providers"] = ["x"]
+    with R.session(SAM31, cfg=cfg, providers={"x": Never("x")}, echo=lambda *_: None) as s:
+        assert s.offer.gpu == "gpu5"
+    assert tried == [f"gpu{i}" for i in range(6)]

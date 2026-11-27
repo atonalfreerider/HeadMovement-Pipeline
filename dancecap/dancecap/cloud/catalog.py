@@ -41,8 +41,9 @@ COLAB = {
     "L4": ("L4", False, 22.5, 8.9, 0.35, 1.71, False),
     "A100-40": ("A100", False, 40.0, 8.0, 0.70, 5.40, False),
     "A100-80": ("A100", True, 80.0, 8.0, 0.70, 7.52, False),
-    # "Premium GPU access" is an AI Ultra benefit (developers.googleblog.com, 2026-09-22); kept out of the default list
-    "G4": ("G4", False, 96.0, 12.0, 1.10, 8.71, True),
+    # G4 is selectable on the owner's AI Pro account (Change runtime type, checked in the browser 2026-11-26: CPU, T4, L4,
+    # A100, G4, TPUs enabled; only H100 greyed out as premium). "Premium GPU access" (AI Ultra) is the H100 only here.
+    "G4": ("G4", False, 96.0, 12.0, 1.10, 8.71, False),
     "H100": ("H100", False, 80.0, 9.0, 1.20, 11.0, True),
 }
 

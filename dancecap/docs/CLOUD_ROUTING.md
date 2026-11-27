@@ -22,16 +22,21 @@ DANCECAP_CLOUD_PROVIDER=runpod ...                 # override for any driver tha
 * **Colab**: compute units are prepaid by the subscription, so the marginal cost is $0 (`colab.unit_value_usd`) while the
   balance minus a 10-unit reserve covers the estimate (units = units/h x minutes). Infeasible when: no transport attached,
   balance too low, > 12 h, VRAM / compute capability out of range (T4 is Turing: never for SAM 3.1), or a premium GPU
-  (H100, G4) that AI Pro does not include, or the job sets `interruptible_ok=False` (AI Pro has no background
-  execution: a Colab VM can be reclaimed mid-run). A failed GPU assignment falls through to the next offer.
+  (H100) that AI Pro does not include, or the job sets `interruptible_ok=False` (AI Pro has no background execution: a
+  Colab VM can be reclaimed mid-run). G4 (RTX PRO 6000 Blackwell, 96 GB) IS selectable on the owner's AI Pro account
+  (runtime picker, 2026-11-26), as is A100 80 GB (High-RAM). A failed GPU assignment falls through to the next offer.
   Colab status is cached in `work/cloud/colab_status.json`: 10 min when available, 60 s when not (so signing in or
   starting the runner shows up on the next plan); `python -m dancecap.cloud status` always re-probes.
 * Runpod feasibility under a job's `max_cost` uses `remote.pod_session`'s own worst case, price x (max_minutes + 6 min
   start timeout), with max_minutes = 1.5 x estimate + 10: an offer the plan calls feasible is never refused at create.
 * Rank = (1) for a job with `cache_keys`, offers on a persistent cache first (the EU-RO-1 volume route, Colab with the
-  Drive cache), fresh disks after them as the fallback (e.g. no stock in EU-RO-1); (2) $ (+ `time_value_usd_per_hr` x
-  hours, default 0 = pure cost); (3) Colab units (all Colab offers are $0: L4 at 1.7 u/h beats A100 at 5.4 u/h);
-  (4) minutes. A feasible Colab offer therefore wins; set a time value if a 3x slower L4 should lose to a 4090.
+  Drive cache), fresh disks after them as the fallback (e.g. no stock in EU-RO-1); (2) $ + `time_value_usd_per_hr` x
+  hours; (3) Colab units (fewer wins); (4) minutes. **Default policy (owner 2026-11-26): speed first, slightly balanced
+  with cost** = time valued at **$20/h**, so the fastest available card wins unless a near-equal one is much cheaper
+  (e.g. Colab G4 over a Runpod H100 at about the same wall time; a 4090 over a 3x slower Colab L4). Set
+  `"time_value_usd_per_hr": 0` in `work/cloud/config.json` (or `--time-value 0`) for the old pure-cost ranking.
+* **Availability:** `router.session` walks the whole ranked list (`max_tries` 0 = all): when the best offer cannot start
+  (no GPU assigned, no stock, runner gone) the next one is tried, until one starts.
 
 ## Persistent volumes (owner rule 2026-11-26)
 
