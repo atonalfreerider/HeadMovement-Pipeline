@@ -8,7 +8,8 @@
         s.put(...); s.run("bash $HM_WORK/install.sh && ..."); s.get(...)
 
 Override: provider="runpod" | "colab" (or env DANCECAP_CLOUD_PROVIDER), gpu="..." to pin a GPU / accelerator.
-Ranking = first, for a job with cache_keys, offers on a persistent cache (the hm-farm network volume, the Colab Drive cache;
+Default policy (owner 2026-11-26): speed first, slightly balanced with cost (time_value_usd_per_hr = 20), and every
+feasible offer is tried in turn when a provider cannot deliver. Ranking = first, for a job with cache_keys, offers on a persistent cache (the hm-farm network volume, the Colab Drive cache;
 owner rule 2026-11-26: "use persistent volumes when dealing with these cloud models") before fresh-disk ones - fresh disks
 stay feasible as the fallback when the volume's data center has no stock; then marginal cash cost (+ time_value_usd_per_hr
 x hours when the owner sets one), then Colab units, then minutes. Colab units are prepaid by the AI Pro subscription, so a
@@ -115,10 +116,13 @@ def explain(p: Plan, top: int = 12) -> str:
 
 @contextlib.contextmanager
 def session(job: CloudJob, provider: str | None = None, gpu: str | None = None, cfg: dict | None = None,
-            providers: dict | None = None, max_tries: int = 4, echo=print):
-    """Open a session at the cheapest feasible offer; on ProviderUnavailable (no GPU assigned, no stock, runner gone) the
-    next offer is tried. Errors raised inside the `with` body are not retried."""
+            providers: dict | None = None, max_tries: int | None = None, echo=print):
+    """Open a session at the best-ranked feasible offer; on ProviderUnavailable (no GPU assigned, no stock, runner gone)
+    the next offer is tried, down the whole ranked list by default (cfg "max_tries", 0 = all). Errors raised inside the
+    `with` body are not retried."""
     cfg = cfg or load_config()
+    if max_tries is None:
+        max_tries = int(cfg.get("max_tries") or 0) or 10_000
     provs = providers if providers is not None else make_providers(cfg)
     p = plan(job, provider, gpu, cfg, provs)
     echo(explain(p))

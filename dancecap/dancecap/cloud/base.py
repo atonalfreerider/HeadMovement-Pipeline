@@ -77,7 +77,11 @@ class Offer:
 
 DEFAULTS: dict = {
     "providers": ["colab", "runpod"],       # the ones the router asks; order only breaks exact ties
-    "time_value_usd_per_hr": 0.0,           # 0 = pure cost (owner 2026-11-26: "most cost effective ... default to that")
+    # owner 2026-11-26 (later the same day, replaces "most cost effective"): "priority for speed, balanced slightly with
+    # cost, and all pending availability of resources". An hour of waiting is worth $20, so a minute saved outweighs up to
+    # ~$0.33 of GPU cost: the fastest available card wins unless a near-equal one is much cheaper.
+    "time_value_usd_per_hr": 20.0,
+    "max_tries": 0,                         # router.session tries every feasible offer in rank order (0 = all)
     "uplink_mb_s": 20.0,                    # home uplink, for input transfer minutes
     "downlink_mb_s": 50.0,
     "runpod": {
@@ -87,9 +91,9 @@ DEFAULTS: dict = {
         "volume_mount": "/hmvol",
     },
     "colab": {
-        # Google AI Pro: 200 units / month, priority access, NO background execution / premium GPUs (those are Ultra)
+        # Google AI Pro: 200 units / month, priority access, G4 included; NO background execution / H100 (those are Ultra)
         "plan": "ai_pro",
-        "accelerators": ["T4", "L4", "A100-40", "A100-80"],
+        "accelerators": ["T4", "L4", "A100-40", "A100-80", "G4"],
         "unit_value_usd": 0.0,              # prepaid by the subscription: marginal $0 while units remain
         "reserve_units": 10.0,              # never plan a job into the last units
         "max_runtime_h": 12.0,              # FAQ: "notebooks can run for at most 12 hours" (24 h is Pro+)

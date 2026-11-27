@@ -20,9 +20,14 @@ DANCECAP_CLOUD_PROVIDER=runpod ...                 # override for any driver tha
 * **Colab**: compute units are prepaid by the subscription, so the marginal cost is $0 (`colab.unit_value_usd`) while the
   balance minus a 10-unit reserve covers the estimate (units = units/h x minutes). Infeasible when: no transport attached,
   balance too low, > 12 h, VRAM / compute capability out of range (T4 is Turing: never for SAM 3.1), or a premium GPU
-  (H100, G4) that AI Pro does not include. A failed GPU assignment falls through to the next offer.
-* Rank = $ (+ `time_value_usd_per_hr` x hours, default 0 = pure cost), then minutes. A feasible Colab offer therefore wins;
-  set a time value if a 3x slower L4 should lose to a $0.34/h 4090.
+  (H100) that AI Pro does not include. G4 (RTX PRO 6000 Blackwell, 96 GB) IS selectable on the owner's AI Pro account
+  (runtime picker, 2026-11-26), as is A100 80 GB (High-RAM). A failed GPU assignment falls through to the next offer.
+* Rank = $ + `time_value_usd_per_hr` x hours, then Colab units, then minutes. **Default policy (owner 2026-11-26): speed
+  first, slightly balanced with cost** = time valued at **$20/h**, so the fastest available card wins unless a near-equal
+  one is much cheaper (e.g. Colab G4 over a Runpod H100 at about the same wall time; a 4090 over a 3x slower Colab L4).
+  Set `"time_value_usd_per_hr": 0` in `work/cloud/config.json` (or `--time-value 0`) for the old pure-cost ranking.
+* **Availability:** `router.session` walks the whole ranked list (`max_tries` 0 = all): when the best offer cannot start
+  (no GPU assigned, no stock, runner gone) the next one is tried, until one starts.
 
 ## Persistent volumes (owner rule 2026-11-26)
 
