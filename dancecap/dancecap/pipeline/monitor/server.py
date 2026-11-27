@@ -358,7 +358,10 @@ def create_app(m: Monitor):
 
     @app.before_request
     def guard():
-        allowed = {f"127.0.0.1:{m.port}", f"localhost:{m.port}", f"[::1]:{m.port}"}
+        # loopback on the monitor's own port range, not just m.port: the phone reaches it through `adb reverse
+        # tcp:8790 tcp:<port>`, so its Host says 8790 while this instance may have bound 8791 (2026-11-26, Pixel:
+        # "host not allowed"). Loopback names cannot be DNS-rebound, which is what this check guards against.
+        allowed = {f"{h}:{p}" for h in ("127.0.0.1", "localhost", "[::1]") for p in {m.port, *range(8790, 8800)}}
         remote = request.host not in allowed and is_remote_host(request.host)
         if request.host not in allowed and not remote:
             raise ApiError(403, "forbidden", "host not allowed")

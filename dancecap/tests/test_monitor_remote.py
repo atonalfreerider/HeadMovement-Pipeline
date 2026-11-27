@@ -172,3 +172,13 @@ def test_intake_batches_reads_fixture_json(root):
         (d / f"many{k:05d}" / "batch.json").write_text(json.dumps({"batch_id": f"many{k:05d}", "created": now - k}))
     assert len(c.get("/api/intake/batches", base_url=LOOP).get_json()["batches"]) == 20
     m.helper.shutdown(wait=True)
+
+
+def test_loopback_host_on_monitor_port_range_allowed_for_adb_reverse(root):
+    # the phone reaches the monitor through `adb reverse tcp:8790 tcp:<bound port>`: its Host says 8790
+    m = server.Monitor(port=8791, poller=FakePoller())
+    c = server.create_app(m).test_client()
+    assert c.get("/", base_url="http://127.0.0.1:8790").status_code == 200
+    assert c.get("/", base_url="http://localhost:8799").status_code == 200
+    assert c.get("/", base_url="http://127.0.0.1:9000").status_code == 403
+    assert c.get("/", base_url="http://evil.example:8790").status_code == 403

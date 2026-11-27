@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.view.ViewGroup
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -43,6 +44,9 @@ fun MonitorScreen(vm: AppViewModel) {
         AndroidView(
             factory = { c ->
                 WebView(c).apply {
+                    // MATCH_PARENT, not AndroidView's default wrap_content: with wrap_content the page's
+                    // `html, body { height: 100% }` resolved to 0 px and the monitor rendered blank (Pixel 10, 2026-11-26)
+                    layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
                     webViewClient = WebViewClient()
@@ -50,7 +54,7 @@ fun MonitorScreen(vm: AppViewModel) {
                 }
             },
             update = { w -> if (w.url != loaded && w.originalUrl != loaded) w.loadUrl(loaded) },
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxWidth().weight(1f),
         )
     }
 }
