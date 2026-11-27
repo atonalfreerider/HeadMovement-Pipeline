@@ -141,11 +141,14 @@ def test_overrides_and_time_value(cfg):
     assert p.choice.provider == "runpod" and "provider=runpod" in R.explain(p)
     p = R.plan(SAM31, gpu="NVIDIA GeForce RTX 4090", cfg=cfg, providers=providers(cfg))
     assert p.choice.gpu == "NVIDIA GeForce RTX 4090"
-    # a slow job on Colab L4 vs a 4090: with waiting valued at $10/h the faster paid card wins
+    # a slow job on Colab L4 vs a 4090: with prefer_primary_provider=False and waiting valued at $10/h, the faster paid card wins
     slow = CloudJob("slow", est_minutes=120, min_vram_gb=20, min_cc=8.0)
     cfg["colab"]["accelerators"] = ["L4"]
     assert R.plan(slow, cfg=cfg, providers=providers(cfg, sh=fake_sh(balance=2000))).choice.provider == "colab"
     cfg["time_value_usd_per_hr"] = 10.0
+    # with default prefer_primary_provider=True, Colab remains primary even when slower than paid Runpod
+    assert R.plan(slow, cfg=cfg, providers=providers(cfg, sh=fake_sh(balance=2000))).choice.provider == "colab"
+    cfg["prefer_primary_provider"] = False
     assert R.plan(slow, cfg=cfg, providers=providers(cfg, sh=fake_sh(balance=2000))).choice.provider == "runpod"
 
 
@@ -467,9 +470,16 @@ def test_default_policy_is_speed_first(tmp_path):
     p = R.plan(SAM31, cfg=cfg, providers=providers(cfg, sh=fake_sh(balance=600)))
     assert p.choice.provider == "colab" and p.choice.gpu == "G4"          # fastest feasible card
     assert "time valued at $20/h" in R.explain(p)
-    # G4 out of units: the next fastest, not the cheapest (a 4090 beats Colab L4 at 3x the wall time)
+    # G4 out of units: falls back to fastest feasible Colab GPU if units allow, else Runpod (not L4 when balance=12)
     p = R.plan(SAM31, cfg=cfg, providers=providers(cfg, sh=fake_sh(balance=12)))
     assert p.choice.gpu != "L4"
+    # max_cc=9.0 (current torch 2.5.1 / cu124): excludes Blackwell G4, still prefers Colab A100-40 ($0) over paid Runpod 4090
+    mamma = CloudJob("mamma-fit", est_minutes=30, min_vram_gb=20, min_cc=8.0, max_cc=9.0, cache_keys=["env/mamma.tar"])
+    p = R.plan(mamma, cfg=cfg, providers=providers(cfg, sh=fake_sh(balance=600)))
+    assert p.choice.provider == "colab" and p.choice.gpu == "A100-40" and p.choice.cost_usd == 0.0
+    # once Colab is out of units, the same job falls back cleanly to Runpod secondary (EU-RO-1 volume 4090)
+    p = R.plan(mamma, cfg=cfg, providers=providers(cfg, sh=fake_sh(balance=5)))
+    assert p.choice.provider == "runpod" and p.choice.gpu == "NVIDIA GeForce RTX 4090"
     # H100 stays an AI Ultra GPU
     h = CP.ColabProvider(dict(cfg, colab=dict(cfg["colab"], accelerators=["H100"])), sh=fake_sh(), cache_index={},
                          now=lambda: NOW, use_cached_status=False).offers(SAM31)

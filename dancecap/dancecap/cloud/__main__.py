@@ -24,6 +24,18 @@ PRESETS = {
     "eight-phone": CloudJob("eight-phone", est_minutes=120, min_vram_gb=20, min_cc=8.0, setup_min_cold=14,
                             setup_min_warm=3, input_gb=5.0, output_gb=1.5,
                             cache_keys=["env/e5-sam31.tar", "weights/sam3.1/sam3.1_multiplex.pt"]),
+    # MAMMA 3D fit on current torch 2.5.1 / cu124 wheelhouse (max_cc=9.0 excludes Blackwell G4 -> picks Colab A100)
+    "mamma-fit": CloudJob("mamma-fit", est_minutes=30, min_vram_gb=20, min_cc=8.0, max_cc=9.0, setup_min_cold=14,
+                          setup_min_warm=3, input_gb=0.6, output_gb=0.2,
+                          cache_keys=["env/mamma.tar"]),
+    # Dual-avatar kinematics / contact IK / PyMomentum / Mink refinement (modern CUDA/PyTorch, runs on Colab G4/A100/L4)
+    "kinematics-ik": CloudJob("kinematics-ik", est_minutes=15, min_vram_gb=12, min_cc=7.5, setup_min_cold=8,
+                              setup_min_warm=2, input_gb=0.3, output_gb=0.1,
+                              cache_keys=["env/kinematics.tar"]),
+    # GPU physics tracking / Newton / MuJoCo-Warp / ProtoMotions3 evaluation (runs on Colab G4/A100/L4)
+    "physics-sim": CloudJob("physics-sim", est_minutes=45, min_vram_gb=20, min_cc=8.0, setup_min_cold=12,
+                            setup_min_warm=3, input_gb=0.5, output_gb=0.2,
+                            cache_keys=["env/physics_sim.tar"]),
 }
 
 

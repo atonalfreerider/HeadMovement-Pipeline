@@ -8,13 +8,14 @@
         s.put(...); s.run("bash $HM_WORK/install.sh && ..."); s.get(...)
 
 Override: provider="runpod" | "colab" (or env DANCECAP_CLOUD_PROVIDER), gpu="..." to pin a GPU / accelerator.
-Default policy (owner 2026-11-26): speed first, slightly balanced with cost (time_value_usd_per_hr = 20), and every
-feasible offer is tried in turn when a provider cannot deliver. Ranking = first, for a job with cache_keys, offers on a persistent cache (the hm-farm network volume, the Colab Drive cache;
-owner rule 2026-11-26: "use persistent volumes when dealing with these cloud models") before fresh-disk ones - fresh disks
-stay feasible as the fallback when the volume's data center has no stock; then marginal cash cost (+ time_value_usd_per_hr
-x hours when the owner sets one), then Colab units, then minutes. Colab units are prepaid by the AI Pro subscription, so a
-feasible Colab offer costs $0 and wins; it is feasible only while a transport is attached (signed-in CLI or a heartbeating
-runner) and the balance covers it.
+Default policy (owner 2026-11-27): Google AI Pro (Colab) primary, Runpod secondary fallback (`prefer_primary_provider = True`),
+with speed-first ranking (`time_value_usd_per_hr = 20`) inside each provider, and every feasible offer tried in turn when
+a provider cannot deliver. Within each provider, a job with `cache_keys` prefers offers on a persistent cache (Colab Drive
+cache / Runpod hm-farm network volume; owner rule 2026-11-26: "use persistent volumes when dealing with these cloud models")
+before fresh-disk ones; then marginal cash cost (+ `time_value_usd_per_hr` x hours), then Colab units, then minutes.
+Colab units are prepaid by the AI Pro subscription, so any feasible Colab offer ($0 marginal cash) is tried before Runpod
+(including `max_cc=9.0` jobs where Colab A100/L4 run while Blackwell G4 is excluded); Runpod kicks in automatically when
+Colab is out of units, unavailable, >12 h, or `interruptible_ok=False` (or when `prefer_primary_provider=False`).
 """
 from __future__ import annotations
 
@@ -70,8 +71,10 @@ def plan(job: CloudJob, provider: str | None = None, gpu: str | None = None, cfg
             if o.feasible and o.gpu != gpu:
                 o.feasible, o.why = False, f"override: gpu={gpu}"
     tv = float(cfg.get("time_value_usd_per_hr") or 0)
+    prefer_primary = bool(cfg.get("prefer_primary_provider", True)) and not forced
     order = {n: i for i, n in enumerate(cfg["providers"])}
-    offers.sort(key=lambda o: (not o.feasible, tier(job, o), *o.score(tv), order.get(o.provider, 9)))
+    offers.sort(key=lambda o: (not o.feasible, order.get(o.provider, 9) if prefer_primary else 0,
+                               tier(job, o), *o.score(tv), order.get(o.provider, 9)))
     choice = offers[0] if offers and offers[0].feasible else None
     if choice is None:
         notes.append("no feasible offer: " + "; ".join(sorted({f"{o.provider}: {o.why}" for o in offers}))[:400])

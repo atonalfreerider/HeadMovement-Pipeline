@@ -83,7 +83,11 @@ class Offer:
 
 
 DEFAULTS: dict = {
-    "providers": ["colab", "runpod"],       # the ones the router asks; order only breaks exact ties
+    "providers": ["colab", "runpod"],       # primary first (Google AI Pro Colab), secondary fallback (Runpod)
+    # owner 2026-11-27: primarily shift computation to Google services (AI Pro / Colab) and use Runpod as a
+    # secondary fallback when Colab is unavailable, out of units, or cannot run a job. Within each provider,
+    # offers still rank speed-first balanced with cost (time_value_usd_per_hr = 20).
+    "prefer_primary_provider": True,
     # owner 2026-11-26 (later the same day, replaces "most cost effective"): "priority for speed, balanced slightly with
     # cost, and all pending availability of resources". An hour of waiting is worth $20, so a minute saved outweighs up to
     # ~$0.33 of GPU cost: the fastest available card wins unless a near-equal one is much cheaper.

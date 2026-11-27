@@ -29,12 +29,14 @@ DANCECAP_CLOUD_PROVIDER=runpod ...                 # override for any driver tha
   starting the runner shows up on the next plan); `python -m dancecap.cloud status` always re-probes.
 * Runpod feasibility under a job's `max_cost` uses `remote.pod_session`'s own worst case, price x (max_minutes + 6 min
   start timeout), with max_minutes = 1.5 x estimate + 10: an offer the plan calls feasible is never refused at create.
-* Rank = (1) for a job with `cache_keys`, offers on a persistent cache first (the EU-RO-1 volume route, Colab with the
-  Drive cache), fresh disks after them as the fallback (e.g. no stock in EU-RO-1); (2) $ + `time_value_usd_per_hr` x
-  hours; (3) Colab units (fewer wins); (4) minutes. **Default policy (owner 2026-11-26): speed first, slightly balanced
-  with cost** = time valued at **$20/h**, so the fastest available card wins unless a near-equal one is much cheaper
-  (e.g. Colab G4 over a Runpod H100 at about the same wall time; a 4090 over a 3x slower Colab L4). Set
-  `"time_value_usd_per_hr": 0` in `work/cloud/config.json` (or `--time-value 0`) for the old pure-cost ranking.
+* Rank = (1) **primary provider first** (`prefer_primary_provider = true`, owner 2026-11-27: Google AI Pro Colab primary,
+  Runpod secondary fallback when Colab is unavailable, out of units, > 12 h, or `interruptible_ok=False`); (2) inside each
+  provider, for a job with `cache_keys`, offers on a persistent cache first (Colab Drive cache / EU-RO-1 volume route),
+  fresh disks after them as fallback; (3) `$` + `time_value_usd_per_hr` x hours; (4) Colab units (fewer wins); (5) minutes.
+  **Default policy**: Google AI Pro (Colab) primary, speed-first (`$20/h`) inside each provider so Colab G4 beats A100 beats
+  L4, and `max_cc=9.0` jobs (current torch 2.5.1 / cu124) pick Colab A100-40 ($0 prepaid) ahead of Runpod 4090 instead of
+  falling straight to paid Runpod. Set `"prefer_primary_provider": false` in `work/cloud/config.json` to let Runpod outrank
+  slower Colab GPUs on wall-clock speed, or `"time_value_usd_per_hr": 0` (`--time-value 0`) for pure unit/cost ranking.
 * **Availability:** `router.session` walks the whole ranked list (`max_tries` 0 = all): when the best offer cannot start
   (no GPU assigned, no stock, runner gone) the next one is tried, until one starts.
 
