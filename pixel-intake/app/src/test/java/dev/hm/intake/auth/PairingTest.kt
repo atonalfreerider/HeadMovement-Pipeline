@@ -1,0 +1,55 @@
+package dev.hm.intake.auth
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+
+class PairingTest {
+    private val tok = "Ab9_-".repeat(9)   // 45 url-safe chars
+
+    private fun bad(s: String) {
+        try { Pairing.parse(s); fail("accepted: $s") } catch (e: Pairing.PairingError) { }
+    }
+
+    @Test fun parsesLocal() {
+        val p = Pairing.parse("hmintake://pair?u=http%3A%2F%2F127.0.0.1%3A8800&t=$tok&d=pixel")
+        assertEquals("http://127.0.0.1:8800", p.baseUrl)
+        assertEquals(tok, p.token)
+        assertEquals("pixel", p.device)
+    }
+
+    @Test fun parsesHttpsAndTrimsWhitespace() {
+        val p = Pairing.parse("  hmintake://pair?u=https%3A%2F%2Fpc.tail1234.ts.net%3A8443%2F&t=$tok&d=my%20phone\n")
+        assertEquals("https://pc.tail1234.ts.net:8443", p.baseUrl)
+        assertEquals("my phone", p.device)
+    }
+
+    @Test fun defaultsDevice() = assertEquals("pixel", Pairing.parse("hmintake://pair?u=http%3A%2F%2Flocalhost%3A8800&t=$tok").device)
+
+    @Test fun rejectsHttpToRemoteHost() = bad("hmintake://pair?u=http%3A%2F%2F192.168.1.5%3A8800&t=$tok")
+
+    @Test fun rejectsOtherSchemes() {
+        bad("hmintake://pair?u=ftp%3A%2F%2F127.0.0.1&t=$tok")
+        bad("https://pair?u=http%3A%2F%2F127.0.0.1&t=$tok")
+        bad("hmintake://other?u=http%3A%2F%2F127.0.0.1&t=$tok")
+    }
+
+    @Test fun tokenRules() {
+        bad("hmintake://pair?u=http%3A%2F%2F127.0.0.1%3A8800&t=${"a".repeat(42)}")
+        bad("hmintake://pair?u=http%3A%2F%2F127.0.0.1%3A8800&t=${"a".repeat(65)}")
+        bad("hmintake://pair?u=http%3A%2F%2F127.0.0.1%3A8800&t=${"a".repeat(42)}%2B")
+        Pairing.parse("hmintake://pair?u=http%3A%2F%2F127.0.0.1%3A8800&t=${"a".repeat(43)}")
+        Pairing.parse("hmintake://pair?u=http%3A%2F%2F127.0.0.1%3A8800&t=${"a".repeat(64)}")
+        bad("hmintake://pair?u=http%3A%2F%2F127.0.0.1%3A8800")
+        bad("hmintake://pair")
+    }
+
+    @Test fun baseUrlCheck() {
+        assertTrue(Pairing.isValidBaseUrl("http://10.0.2.2:8800"))
+        assertTrue(Pairing.isValidBaseUrl("https://example.ts.net:8443"))
+        assertFalse(Pairing.isValidBaseUrl("http://example.ts.net"))
+        assertFalse(Pairing.isValidBaseUrl("not a url"))
+    }
+}

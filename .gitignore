@@ -10,6 +10,7 @@
 !/docs/
 !/prototype/
 !/tools/
+!/pixel-intake/
 
 **/__pycache__/
 *.pyc
