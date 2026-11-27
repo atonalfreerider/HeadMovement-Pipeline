@@ -39,7 +39,9 @@ sit one level up in [`../CONTRACTS.md`](../CONTRACTS.md).
 | [DANCER_SPLATS_RESEARCH.md](DANCER_SPLATS_RESEARCH.md) | Research and build notes for Gaussian splats of the dancers guided by the avatars (a PC review layer, not for the headset). |
 | [MONO4D_NOVEL_VIEWS.md](MONO4D_NOVEL_VIEWS.md) | One phone video -> a 4D provider (Gracia, World Labs Atlas, the World API) -> virtual cameras -> MAMMA: what the vendors offer (2026-10-15), why generated views are not measurements, `dancecap.mono4d`, the hold-out protocol and next steps. |
 | [BODY_TRACKING_RESEARCH_2026-11.md](BODY_TRACKING_RESEARCH_2026-11.md) | Body tracking research (2026-11-03): foot slip, awkward poses, 1-3 phones, ranked fixes and E1/E2/E2b measured results. |
-| [HMR_BENCHMARK.md](HMR_BENCHMARK.md) | Living Human Motion Reconstruction benchmark protocol, historical scoreboard of all tested alternates, latest GitHub/Hugging Face substitutes (2026-11-24), and local CPU/NumPy benchmark (`../benchmarks/bench_pipeline.py`). |
+| [AVATAR_KINEMATICS_PHYSICS_RESEARCH_2026-11.md](AVATAR_KINEMATICS_PHYSICS_RESEARCH_2026-11.md) | Game engine avatars, well-governed kinematics & two-dancer contact physics (2026-11-27): Unity 6, NVIDIA Newton/ProtoMotions3/SOMA, Meta PyMomentum/MHR, MuJoCo+Mink, AssistMimic, K1–K5 Colab-first plan. |
+| [HMR_BENCHMARK.md](HMR_BENCHMARK.md) | Living Human Motion Reconstruction benchmark protocol, historical scoreboard of all tested alternates, latest GitHub/Hugging Face substitutes & avatar kinematics/physics registry, and local CPU/NumPy benchmark (`../benchmarks/bench_pipeline.py`). |
+| [CLOUD_ROUTING.md](CLOUD_ROUTING.md) | Cloud compute router (`dancecap/cloud/`): Google AI Pro (Colab) primary with persistent Drive cache, RunPod secondary fallback. |
 
 ## Other documentation in the repository
 
