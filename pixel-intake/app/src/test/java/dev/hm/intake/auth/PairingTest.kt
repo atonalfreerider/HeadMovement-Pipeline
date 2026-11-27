@@ -52,4 +52,14 @@ class PairingTest {
         assertFalse(Pairing.isValidBaseUrl("http://example.ts.net"))
         assertFalse(Pairing.isValidBaseUrl("not a url"))
     }
+
+    @Test fun loopbackOnlyForDeepLinks() {
+        assertTrue(Pairing.isLoopback("http://127.0.0.1:8800"))
+        assertTrue(Pairing.isLoopback("http://LOCALHOST:8800"))
+        assertFalse(Pairing.isLoopback("https://evil.example"))
+        assertFalse(Pairing.isLoopback("https://127.0.0.1.evil.example"))
+        assertFalse(Pairing.isLoopback("not a url"))
+        assertEquals("evil.example", Pairing.hostOf("https://evil.example"))
+        assertEquals("127.0.0.1:8800", Pairing.hostOf("http://127.0.0.1:8800"))
+    }
 }

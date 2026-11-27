@@ -42,5 +42,14 @@ object Pairing {
         }
     }
 
+    /** True when [u] points at this phone itself (adb reverse / emulator host): the only targets a deep link may pair to. */
+    fun isLoopback(u: String): Boolean =
+        runCatching { URI(u).host?.lowercase() in LOCAL_HTTP_HOSTS }.getOrDefault(false)
+
+    /** host[:port] of [u] for the confirm dialog. */
+    fun hostOf(u: String): String = runCatching {
+        val x = URI(u); if (x.port > 0) "${x.host}:${x.port}" else x.host
+    }.getOrNull() ?: u
+
     fun isValidBaseUrl(u: String): Boolean = runCatching { checkBaseUrl(u) }.isSuccess
 }

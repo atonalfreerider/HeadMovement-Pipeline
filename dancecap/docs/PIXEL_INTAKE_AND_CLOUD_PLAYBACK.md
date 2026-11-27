@@ -56,7 +56,7 @@ a content-addressed publish layout, and a catalog that is written last.
                                                       v
                                         pipeline export -> quest_distill (quest_25k)
                                                       v
-                                        publish --target adb  (v1)        ------------------------------->  hm_data/
+                                        publish --target adb  (v1, not built yet) ----------------------->  hm_data/
                                         publish --target r2   (later: private bucket + Worker) --> catalog --> ClassSync
 ```
 
@@ -82,7 +82,8 @@ Step by step:
    and Runpod only after you approve the cost.
 6. **Export and distill**: `pipeline export <take> --capture <Name>`, then `mono4d.quest_distill` makes the
    quest_25k splat set.
-7. **Getting it onto the Quest.** v1 uses `publish --target adb` over USB or Wi-Fi adb. Later it can go to a private
+7. **Getting it onto the Quest.** v1 will use `publish --target adb` over USB or Wi-Fi adb (planned: there is no
+   `dancecap.publish` module yet; until then `head-movement/Tools/deploy_data.ps1` is the way). Later it can go to a private
    R2 bucket, where the Quest app checks a catalog at launch and downloads new classes.
 
 ## 2. Getting videos onto the Pixel
@@ -115,7 +116,7 @@ Kotlin 2.3.21, Compose BOM 2026.06.01, SDK 36, JDK 21) was proven on this PC wit
 | Send | The take form, a Wi-Fi-only switch and **Send to pipeline**. Afterwards the screen shows the job state. |
 | Uploads | Progress for each file, with pause and retry. Local copies can be deleted only after the PC has verified them and you confirm. |
 | Monitor | The Pipeline Monitor in a WebView, plus "Open in Chrome". |
-| Settings | Server URL, pairing (scan or paste the code from `pair`), batch gap and Wi-Fi-only default. |
+| Settings | Server URL, pairing (paste the link from `pair`, or use the adb deep link; there is no QR scanner), batch gap and Wi-Fi-only default. |
 
 ## 4. Pipeline Monitor on the Pixel
 
@@ -185,7 +186,9 @@ On the PC:
 - **Monitor visibility.** Each uploading batch has a local_jobs record ("phone upload <batch>", MB done/total), and
   the analyze run has its own. Both show on the monitor.
 - **Pairing.** `python -m dancecap.intake_server pair --device pixel [--url URL]` prints a one-time pairing link
-  `hmintake://pair?u=<url>&t=<token>&d=pixel` and the `adb shell am start ...` command that opens it on the phone.
+  `hmintake://pair?u=<url>&t=<token>&d=pixel` and the `adb shell "am start ... -d '<link>' dev.hm.intake"` command that opens it on the phone (the
+  outer double quotes keep the phone's shell from cutting the link at `&`). The app asks before it pairs, and a deep
+  link may only pair to a loopback URL; an HTTPS tailnet link is pasted in Settings.
   Only `sha256(token)` is stored, in `work/intake/devices.json`. `pair --revoke pixel` revokes it.
 - **Audit log.** Writes go to `work/intake/intake.log` (method, path, device, status, never the token). Chunk PUTs are
   limited to 600 a minute per device.
@@ -197,7 +200,8 @@ What the headset needs per class:
 - One 2-dancer capture measures 90-205 MB today (`head-movement/Builds/data`).
 - With only the quest_25k splats (3.0 MB per dancer instead of 19.2 MB) and Ogg audio instead of WAV, that drops to
   about 25-60 MB. This is an estimate.
-- At about 10 classes a month, 1-6 GB a month gets published.
+- Assuming about 4-10 captures (couples) per class, one class is about 0.1-0.6 GB, so at about 10 classes a month
+  1-6 GB a month gets published. The couples-per-class figure is an assumption, not a measurement.
 - Raw phone video is far larger, about 120-240 GB a month, and stays on the PC and Drive.
 
 Monthly cost for about 10 classes a month. Prices were fetched on 2026-11-26 unless marked.
@@ -210,7 +214,7 @@ Monthly cost for about 10 classes a month. Prices were fetched on 2026-11-26 unl
 | D. AWS S3 + CloudFront free plan | CloudFront | AWS | $0 within 100 GB transfer | The free plan has no private origins, so private access costs money |
 | E. Hugging Face private dataset | HF token on each headset | HF | $0 (100 GB private) | Not for participant likeness; public is ruled out |
 | F. Google Drive (AI Pro, 2-5 TB) | not suitable for headset downloads (quotas, interstitial pages, OAuth) | none | $0 | Good for raw video and the Colab working cache only |
-| **G. No cloud: adb push over USB or Wi-Fi (v1)** | `publish --target adb` writes to `/sdcard/Android/data/com.headmovement.viewer/files/hm_data` | none | $0 | Works now, best privacy, needs the headset near the PC |
+| **G. No cloud: adb push over USB or Wi-Fi (v1)** | `publish --target adb` (planned, not built yet) would write to `/sdcard/Android/data/com.headmovement.viewer/files/hm_data` | none | $0 | Works now, best privacy, needs the headset near the PC |
 
 Recommendation for splat playback hosting and "push to headset":
 
@@ -263,8 +267,8 @@ Recommendation for splat playback hosting and "push to headset":
    3. `adb pull "/sdcard/Download/Quick Share/"` so I can compare both with ffprobe.
 4. Enable **Developer options + USB debugging** on the Pixel, plug it in, and accept the RSA prompt. Then install with
    `adb install -r pixel-intake/app/build/outputs/apk/debug/app-debug.apk`, run `adb reverse tcp:8800 tcp:8800` and
-   `adb reverse tcp:8790 tcp:8790`, then run `python -m dancecap.intake_server pair --device pixel` and the printed
-   adb command.
+   `adb reverse tcp:8790 tcp:8790`, then run `python -m dancecap.intake_server pair --device pixel`, run the printed
+   adb command (with its double quotes) and tap **Pair** in the dialog on the phone.
 5. Allow ClassCap to read videos when it asks ("Allow all", not "Select photos").
 6. **Remote access (optional, later):**
    1. Install Tailscale on the PC (needs sudo) and on the Pixel, signed in to the same account.
@@ -279,7 +283,7 @@ Recommendation for splat playback hosting and "push to headset":
    2. Create a bucket `hm-classes` and an R2 API token scoped to it, saved in `~/.secrets/api-keys/r2.env`.
    3. Run `npx wrangler login` yourself.
 9. Approve the Quest app changes (INTERNET permission, ClassSync, pairing screen). Enable wireless debugging on the
-   Quest for the adb path.
+   Quest for the adb path (used by `publish --target adb` once it is built; it does not exist yet).
 10. Finish the Colab setup and confirm your Drive quota at one.google.com/storage.
 
 ## 9. Open decisions

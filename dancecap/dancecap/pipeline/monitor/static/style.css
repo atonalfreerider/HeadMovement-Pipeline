@@ -618,14 +618,14 @@ label.typed { display: flex; flex-direction: column; gap: 6px; }
   .top-right { margin-left: 0; flex: none; white-space: nowrap; }
   .top-link { min-height: 44px; }
 
-  /* the drawer (beats .sidebar { display: none } under 900 px, body.farm-mode and body.side-collapsed) */
-  html body .sidebar {
+  /* the drawer: the id beats .sidebar { display: none } under 900 px, farm.css body.farm-mode and body.side-collapsed */
+  html body #sidebar.sidebar {
     display: block; position: fixed; top: 0; bottom: 0; left: 0; z-index: 80; width: min(86vw, 320px);
     transform: translateX(-105%); visibility: hidden; transition: transform .2s ease, visibility 0s linear .2s;
     padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom) env(safe-area-inset-left);
     box-shadow: var(--shadow); border-right: 1px solid var(--border-strong);
   }
-  html body.drawer-open .sidebar { transform: none; visibility: visible; transition: transform .2s ease; }
+  html body.drawer-open #sidebar.sidebar { transform: none; visibility: visible; transition: transform .2s ease; }
   .drawer-backdrop { display: block; position: fixed; inset: 0; z-index: 79; background: rgba(0, 0, 0, .5); }
   .drawer-backdrop[hidden] { display: none; }
   .side-nav { display: flex; flex-direction: column; gap: 2px; padding: 8px; border-bottom: 1px solid var(--border); }
@@ -649,6 +649,7 @@ label.typed { display: flex; flex-direction: column; gap: 6px; }
     grid-template-columns: minmax(0, 1fr);
   }
   html body .fm-wide { grid-column: auto; }
+  .intake-row { grid-template-columns: minmax(0, 1fr); }
   .card { padding: 12px; overflow-x: auto; }
   .g-row { grid-template-columns: 110px minmax(0, 1fr) 60px; }
   pre, .tbl { max-width: 100%; }

@@ -9,7 +9,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from . import CHUNK_BYTES, DEFAULT_PORT
 from .auth import Devices, Settings
@@ -49,8 +49,22 @@ def cmd_pair(a) -> int:
     uri = f"hmintake://pair?u={quote(a.url, safe='')}&t={token}&d={quote(a.device, safe='')}"
     # printed once, never logged: only sha256(token) is stored (work/intake/devices.json)
     print(uri)
-    print(f"adb shell am start -a android.intent.action.VIEW -d '{uri}' {APP_PACKAGE}")
+    print(pair_command(uri, a.url))
     return 0
+
+
+# hosts the app accepts from a deep link (Pairing.LOCAL_HTTP_HOSTS): anything else must be pasted in Settings
+DEEP_LINK_HOSTS = ("127.0.0.1", "localhost", "10.0.2.2")
+
+
+def pair_command(uri: str, url: str) -> str:
+    """The second line `pair` prints. adb joins the words after `shell` with spaces and runs them through the phone's
+    sh, so the whole remote command is double-quoted here (the PC shell strips those) and the link is single-quoted
+    inside it (the phone shell strips those); otherwise the phone's sh splits the link at `&` and the token is lost."""
+    host = (urlsplit(url).hostname or "").lower()
+    if host not in DEEP_LINK_HOSTS:
+        return f"paste the link above into ClassCap Settings -> Pairing (deep links only pair to {', '.join(DEEP_LINK_HOSTS)})"
+    return f"adb shell \"am start -a android.intent.action.VIEW -d '{uri}' {APP_PACKAGE}\""
 
 
 def cmd_devices(a) -> int:

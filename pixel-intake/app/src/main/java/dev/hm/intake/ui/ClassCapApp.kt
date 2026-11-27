@@ -4,7 +4,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -43,6 +45,22 @@ fun ClassCapApp(vm: AppViewModel) {
         val msg by vm.message.collectAsStateWithLifecycle()
         val busy by vm.busy.collectAsStateWithLifecycle()
         val online by vm.online.collectAsStateWithLifecycle()
+        val pending by vm.pendingPair.collectAsStateWithLifecycle()
+        pending?.let { p ->
+            AlertDialog(
+                onDismissRequest = { vm.confirmPair(false) },
+                title = { Text("Pair with ${p.host}?") },
+                text = {
+                    Text(
+                        "Videos, dancer names and consent will be uploaded to ${p.host} as \"${p.device}\"." +
+                            (p.replaces?.let { "\nThis replaces the current pairing with $it." } ?: "") +
+                            "\nOnly confirm if you just ran the pair command on your PC."
+                    )
+                },
+                confirmButton = { TextButton(onClick = { vm.confirmPair(true) }) { Text("Pair") } },
+                dismissButton = { TextButton(onClick = { vm.confirmPair(false) }) { Text("Cancel") } },
+            )
+        }
         LaunchedEffect(msg) {
             msg?.let { snack.showSnackbar(it); vm.message.value = null }
         }

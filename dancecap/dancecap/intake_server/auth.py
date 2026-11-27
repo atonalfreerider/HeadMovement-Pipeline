@@ -59,7 +59,9 @@ class Devices:
     def pair(self, name: str) -> str:
         if not DEVICE_RE.match(name or ""):
             raise ValueError("device name: 1-32 of [A-Za-z0-9_-]")
-        token = secrets.token_urlsafe(32)
+        # 'hmi_' prefix: a bare token_urlsafe starts with '-' 1 time in 32, and argparse then reads `--token -x...`
+        # as a missing value (seen 2026-11-26 as a flaky test); the prefix also makes leaked tokens greppable
+        token = "hmi_" + secrets.token_urlsafe(32)
         d = dict(self.f.get())
         d[name] = {"sha256": sha256_hex(token), "created": time.time(), "revoked": False}
         self.f.put(d)

@@ -90,6 +90,10 @@ class Store:
         return self.bdir(b) / "probe" / f"{f}.json"
 
     def lock(self, b: str) -> threading.Lock:
+        """The per-batch lock. Only valid batch ids get one: the dict is never pruned, so arbitrary strings from a
+        request must not be able to grow it."""
+        if not ID_RE.match(b or ""):
+            raise ValueError(f"bad batch id {b[:80]!r}")
         with self._glock:
             lk = self._locks.get(b)
             if lk is None:
@@ -137,6 +141,16 @@ class Store:
 
     def remove(self, b: str) -> None:
         shutil.rmtree(self.bdir(b), ignore_errors=True)
+
+    def outstanding_bytes(self, exclude: str | None = None) -> int:
+        """Bytes still to arrive for every batch that is uploading: disk already promised by an accepted create."""
+        n = 0
+        for doc in self.all():
+            if doc.get("state") != "uploading" or doc.get("batch_id") == exclude:
+                continue
+            for fr in doc.get("files") or []:
+                n += max(0, int(fr.get("size") or 0) - self.received(doc, fr))
+        return n
 
     def free_bytes(self) -> int:
         return shutil.disk_usage(self.root).free

@@ -44,6 +44,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val access = MutableStateFlow(MediaScanner.Access.NONE)
     val receiveUntilMs = MutableStateFlow(0L)
     val selectedBatch = MutableStateFlow<String?>(null)
+    /** A pairing that arrived by deep link and waits for the user to confirm it (null = none). */
+    val pendingPair = MutableStateFlow<PendingPair?>(null)
+
+    data class PendingPair(val link: String, val host: String, val device: String, val replaces: String?)
 
     private val _groups = MutableStateFlow<List<List<String>>>(emptyList())
     val groups: StateFlow<List<List<String>>> = _groups
@@ -228,6 +232,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         } catch (e: Exception) {
             say("pairing failed: ${e.message}")
         }
+    }
+
+    /**
+     * Deep-link pairing (hmintake://pair from `adb shell am start`). Any app on the phone can fire that intent, so it
+     * never pairs silently: only loopback targets (adb reverse) are accepted, and the user must confirm in a dialog
+     * that names the host. A tailnet / https URL must be pasted in Settings.
+     */
+    fun requestPair(text: String) {
+        val p = try { Pairing.parse(text) } catch (e: Exception) { say("pairing failed: ${e.message}"); return }
+        if (!Pairing.isLoopback(p.baseUrl)) {
+            say("pairing link for ${Pairing.hostOf(p.baseUrl)} ignored: paste non-local links in Settings")
+            return
+        }
+        val current = state.value.settings.intakeUrl.takeIf { tokens.isPaired }
+        pendingPair.value = PendingPair(text, Pairing.hostOf(p.baseUrl), p.device, current?.let { Pairing.hostOf(it) })
+    }
+
+    fun confirmPair(ok: Boolean) {
+        val p = pendingPair.value ?: return
+        pendingPair.value = null
+        if (ok) pair(p.link) else say("pairing cancelled")
     }
 
     fun unpair() { tokens.clear(); pairStatus.value = "not paired" }

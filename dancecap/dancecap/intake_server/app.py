@@ -6,6 +6,7 @@ needs a valid, unrevoked device token (401). No cookies, no CORS headers, Cache-
 """
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -28,6 +29,7 @@ RANGE_RE = re.compile(r"^bytes (\d+)-(\d+)/(\d+)$")
 SHA_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 RECEIVED_VIA = ("quickshare", "share", "picker", "hotspot")
 IDLE_S = 3600.0
+PUT_RESERVE_BYTES = 256 << 20   # PUT answers 507 before the disk drops below this
 META_KEYS = ("mtime", "duration_s", "width", "height", "fps", "rotation", "codec", "creation_time", "received_via")
 SUBMITTED = ("submitted", "running", "done", "failed")
 
@@ -53,6 +55,7 @@ class Intake:
         self.port = port
         self.jobs: dict[str, dict] = {}            # batch_id -> {job, last_write, last_activity}
         self.jobs_lock = threading.Lock()
+        self.create_lock = threading.Lock()   # serialises the disk-space reservation in POST /v1/batches
         self.hashers: dict[tuple[str, str], tuple[int, object]] = {}
         self.stop = threading.Event()
 
@@ -245,6 +248,12 @@ def create_app(root: Path | None = None, probe_fn=None, launcher=None, port: int
             raise ApiError(400, "bad_request", "a JSON object body is expected")
         return d
 
+    def blk(b: str):
+        """st.lock(b) for an id from the URL: an invalid id is a 404 and never gets a lock entry."""
+        if not ID_RE.match(b or ""):
+            raise ApiError(404, "not_found", "no such batch")
+        return st.lock(b)
+
     def load(b: str) -> dict:
         if not ID_RE.match(b or ""):
             raise ApiError(404, "not_found", "no such batch")
@@ -317,30 +326,37 @@ def create_app(root: Path | None = None, probe_fn=None, launcher=None, port: int
         if problems:
             raise ApiError(422, "invalid", "the batch is not valid", {"problems": problems})
         b = d["batch_id"]
-        with st.lock(b):
+        with blk(b):
             doc = st.load(b)
             if doc is not None:
                 if _signature(doc["files"]) != _signature(files):
                     raise ApiError(409, "batch_conflict", "this batch id exists with other files")
                 return ok({"batch_id": b, "chunk_bytes": CHUNK_BYTES,
                            "files": [_file_out(st, doc, fr) for fr in doc["files"]]}, 200)
+            # count the disk other open batches were already promised, so several batches that each fit
+            # cannot together fill the disk (the creates are serialised so two cannot both see the same space)
             total = sum(f["size"] for f in files)
-            free = st.free_bytes()
-            if free < 1.2 * total:
-                raise ApiError(507, "insufficient_storage", "not enough free disk on the PC",
-                               {"free": free, "needed": int(1.2 * total)})
-            now = time.time()
-            doc = {"schema": SCHEMA, "batch_id": b, "label": str(d.get("label") or "")[:120],
-                   "device": str(d.get("device") or g.device)[:64], "paired_device": g.device, "created": now,
-                   "state": "uploading", "take": None, "job_id": None, "upload_job_id": None, "analysis_run": None,
-                   "warnings": [], "files": files}
-            (st.media_dir(b) / ".parts").mkdir(parents=True, exist_ok=True)
-            (st.bdir(b) / "probe").mkdir(parents=True, exist_ok=True)
-            st.save(doc)
-            I.upload_job(doc, 0)
-            st.save(doc)
-            return ok({"batch_id": b, "chunk_bytes": CHUNK_BYTES,
-                       "files": [_file_out(st, doc, fr) for fr in doc["files"]]}, 201)
+            with I.create_lock:
+                pending = st.outstanding_bytes(exclude=b)
+                free = st.free_bytes()
+                if free < 1.2 * (total + pending):
+                    raise ApiError(507, "insufficient_storage", "not enough free disk on the PC",
+                                   {"free": free, "needed": int(1.2 * (total + pending)), "pending": pending})
+                return _create_new(b, d, files)
+
+    def _create_new(b: str, d: dict, files: list[dict]):
+        now = time.time()
+        doc = {"schema": SCHEMA, "batch_id": b, "label": str(d.get("label") or "")[:120],
+               "device": str(d.get("device") or g.device)[:64], "paired_device": g.device, "created": now,
+               "state": "uploading", "take": None, "job_id": None, "upload_job_id": None, "analysis_run": None,
+               "warnings": [], "files": files}
+        (st.media_dir(b) / ".parts").mkdir(parents=True, exist_ok=True)
+        (st.bdir(b) / "probe").mkdir(parents=True, exist_ok=True)
+        st.save(doc)
+        I.upload_job(doc, 0)
+        st.save(doc)
+        return ok({"batch_id": b, "chunk_bytes": CHUNK_BYTES,
+                   "files": [_file_out(st, doc, fr) for fr in doc["files"]]}, 201)
 
     @app.get("/v1/batches")
     def listing():
@@ -358,7 +374,7 @@ def create_app(root: Path | None = None, probe_fn=None, launcher=None, port: int
     @app.get("/v1/batches/<b>")
     def batch_get(b):
         doc = load(b)
-        with st.lock(b):
+        with blk(b):
             doc = _refresh_state(st, load(b))
             if doc.get("state") in SUBMITTED:
                 st.save(doc)
@@ -373,7 +389,7 @@ def create_app(root: Path | None = None, probe_fn=None, launcher=None, port: int
 
     @app.delete("/v1/batches/<b>")
     def batch_delete(b):
-        with st.lock(b):
+        with blk(b):
             doc = load(b)
             if doc.get("state") not in ("uploading", "complete"):
                 raise ApiError(409, "submitted", "a take references these files: delete it on the PC")
@@ -395,7 +411,7 @@ def create_app(root: Path | None = None, probe_fn=None, launcher=None, port: int
             raise ApiError(429, "rate_limited", "too many chunk uploads: slow down", {"retry_after_s": 1})
         data = request.get_data(cache=False)
         g.nbytes = len(data)
-        with st.lock(b):
+        with blk(b):
             doc = load(b)
             fr = _find_file(doc, f)
             received = st.received(doc, fr)
@@ -426,10 +442,23 @@ def create_app(root: Path | None = None, probe_fn=None, launcher=None, port: int
                                 break
                             hasher.update(buf)
                             remaining -= len(buf)
-            with open(part, "ab") as pf:
-                pf.write(data)
-                pf.flush()
-                os.fsync(pf.fileno())
+            free = st.free_bytes()
+            if free < len(data) + PUT_RESERVE_BYTES:
+                raise ApiError(507, "insufficient_storage", "the PC's disk is full: free space and resume",
+                               {"free": free, "received": start})
+            try:
+                with open(part, "ab") as pf:
+                    pf.write(data)
+                    pf.flush()
+                    os.fsync(pf.fileno())
+            except OSError as e:
+                if e.errno not in (errno.ENOSPC, errno.EDQUOT):
+                    raise
+                with open(part, "ab") as pf:   # drop the partial chunk so the resume offset stays `start`
+                    pf.truncate(start)
+                I.hashers.pop(key, None)
+                raise ApiError(507, "insufficient_storage", "the PC's disk is full: free space and resume",
+                               {"free": st.free_bytes(), "received": start})
             hasher.update(data)
             received = end + 1
             I.hashers[key] = (received, hasher)
@@ -460,7 +489,7 @@ def create_app(root: Path | None = None, probe_fn=None, launcher=None, port: int
     # ------------------------------------------------------------------ complete
     @app.post("/v1/batches/<b>/complete")
     def complete(b):
-        with st.lock(b):
+        with blk(b):
             doc = load(b)
             missing = [fr["file_id"] for fr in doc["files"] if not fr.get("verified")]
             if missing:
@@ -508,7 +537,7 @@ def create_app(root: Path | None = None, probe_fn=None, launcher=None, port: int
     @app.post("/v1/batches/<b>/submit")
     def submit(b):
         d = body()
-        with st.lock(b):
+        with blk(b):
             doc = load(b)
             subp = st.bdir(b) / "submit.json"
             if doc["state"] in SUBMITTED:

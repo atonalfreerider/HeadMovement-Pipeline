@@ -47,7 +47,7 @@ class MainActivity : ComponentActivity() {
                 vm.importUris(uris, ReceivedVia.SHARE)
             }
             Intent.ACTION_VIEW -> intent.data?.takeIf { it.scheme == "hmintake" && it.host == "pair" }?.let {
-                vm.pair(it.toString())
+                vm.requestPair(it.toString())
             }
         }
     }

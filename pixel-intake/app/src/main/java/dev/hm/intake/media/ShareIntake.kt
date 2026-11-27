@@ -1,5 +1,6 @@
 package dev.hm.intake.media
 
+import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -27,7 +28,13 @@ class ShareIntake(private val ctx: Context, private val store: Store) {
     }.ifEmpty {
         val cd = intent.clipData ?: return@ifEmpty emptyList()
         List(cd.itemCount) { cd.getItemAt(it).uri }.filterNotNull()
-    }
+    }.filter(::isContentUri)
+
+    /**
+     * Only content:// URIs are imported. A file:// URI would be opened with this app's own permissions, so another
+     * app could share file:///data/data/dev.hm.intake/... and have ClassCap copy (and later upload) its private files.
+     */
+    private fun isContentUri(u: Uri): Boolean = u.scheme.equals(ContentResolver.SCHEME_CONTENT, ignoreCase = true)
 
     fun import(uris: List<Uri>, via: ReceivedVia, progress: (String) -> Unit = {}): Result {
         val dir = ctx.getExternalFilesDir("inbox") ?: File(ctx.filesDir, "inbox")
@@ -35,6 +42,7 @@ class ShareIntake(private val ctx: Context, private val store: Store) {
         var added = 0
         val errors = mutableListOf<String>()
         for (u in uris) {
+            if (!isContentUri(u)) { errors += "${u.lastPathSegment}: only shared content:// videos are accepted"; continue }
             try {
                 val (name, size) = nameAndSize(u)
                 val id = Clip.idFor(u.toString(), size)

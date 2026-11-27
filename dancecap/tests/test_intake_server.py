@@ -1,9 +1,11 @@
 """Phone intake server (Intake API v1): guard, batches, resumable chunk uploads, sha256, complete, submit (stubbed
 launcher), DELETE, rate limit, the reference upload client against a live waitress. Never starts analyze (except the
 opt-in slow test, which runs `analyze --dry-run`), never touches the real work/ tree (paths.set_root -> tmp)."""
+import errno
 import hashlib
 import json
 import os
+import shlex
 import subprocess
 import sys
 import threading
@@ -436,10 +438,20 @@ def test_pair_cli_prints_once_and_revokes(env, capsys):
     out = capsys.readouterr().out.splitlines()
     assert out[0].startswith("hmintake://pair?u=http%3A%2F%2F127.0.0.1%3A8800&t=") and out[0].endswith("&d=pixel2")
     tok = out[0].split("&t=")[1].split("&d=")[0]
-    assert out[1] == f"adb shell am start -a android.intent.action.VIEW -d '{out[0]}' dev.hm.intake"
+    assert out[1] == f"adb shell \"am start -a android.intent.action.VIEW -d '{out[0]}' dev.hm.intake\""
+    # what the phone runs: adb joins the words after `shell` with spaces, the phone's sh splits them again
+    words = shlex.split(out[1])
+    assert words[:2] == ["adb", "shell"]
+    remote = shlex.split(" ".join(words[2:]))
+    assert remote[:4] == ["am", "start", "-a", "android.intent.action.VIEW"]
+    assert remote[remote.index("-d") + 1] == out[0] and "&t=" in out[0] and remote[-1] == "dev.hm.intake"
     assert tok not in (env.iroot / "devices.json").read_text()
     assert env.c().get("/v1/whoami", base_url=BASE, headers={"Authorization": f"Bearer {tok}"}).get_json()["device"] \
         == "pixel2"
+    assert cli.main(["--root", root, "pair", "--device", "pixel3", "--url", "https://pc.x.ts.net:8443"]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[0].startswith("hmintake://pair?u=https%3A%2F%2Fpc.x.ts.net%3A8443&t=") and "adb" not in out[1] \
+        and "Settings" in out[1]
     assert cli.main(["--root", root, "pair", "--revoke", "pixel2"]) == 0
     assert env.c().get("/v1/whoami", base_url=BASE, headers={"Authorization": f"Bearer {tok}"}).status_code == 401
     assert cli.main(["--root", root, "settings", "--remote-host", "pc.x.ts.net:8443", "--allow-login", "a@b.c",
@@ -494,3 +506,73 @@ def test_analyze_dry_run_sees_cameras_and_song(env, clips):
     assert [Path(v["path"]).name for v in vids] == ["01_IMG_4821.mov", "02_pixel_cam_2.mp4"]
     assert Path(str(doc["input"]["soundtrack"])).name == "song.m4a"
     assert not (env.root / "takes" / "slow_take.toml").exists()
+
+
+# ------------------------------------------------------------------------------------------------ disk reservation
+
+def _meta(fid: str, data: bytes, name="clip.mp4") -> dict:
+    return {"file_id": fid, "name": name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest(), "mtime": None,
+            "received_via": "share"}
+
+
+def test_create_counts_outstanding_bytes_of_open_batches(env, monkeypatch):
+    gib = 1 << 30
+    big = {"file_id": "file0001", "name": "a.mp4", "size": 24 * gib, "sha256": "0" * 64, "mtime": None,
+           "received_via": "share"}
+    monkeypatch.setattr(appmod.Store, "free_bytes", lambda self: 30 * gib)
+    assert env.create([big], b="batch0001").status_code == 201
+    r = env.create([big], b="batch0002")               # 24 GiB fits alone, not on top of batch0001's 24 GiB
+    assert r.status_code == 507 and r.get_json()["error"]["details"]["pending"] == 24 * gib
+    assert env.create([big], b="batch0001").status_code == 200       # a retried create is not double counted
+    assert env.req("delete", "/v1/batches/batch0001").status_code == 200
+    assert env.create([big], b="batch0002").status_code == 201       # deleting frees the reservation
+
+
+def test_put_507_when_disk_full_and_resume(env, monkeypatch):
+    data = os.urandom(4096)
+    assert env.create([_meta("file0001", data)]).status_code == 201
+    assert env.put("batch0001", "file0001", data[:1000], 0, len(data)).status_code == 200
+    monkeypatch.setattr(appmod.Store, "free_bytes", lambda self: 100 << 20)    # under the 256 MiB PUT reserve
+    r = env.put("batch0001", "file0001", data[1000:2000], 1000, len(data))
+    assert r.status_code == 507 and r.get_json()["error"]["details"]["received"] == 1000
+    monkeypatch.undo()
+
+    real_open = open
+    calls = {"n": 0}
+
+    def full_open(p, mode="r", *a, **kw):                # the append hits ENOSPC after writing part of the chunk
+        f = real_open(p, mode, *a, **kw)
+        if str(p).endswith(".part") and mode == "ab" and calls["n"] == 0:
+            calls["n"] += 1
+            w = f.write
+
+            def write(buf):
+                w(buf[:10])
+                raise OSError(errno.ENOSPC, "No space left on device")
+            f.write = write
+        return f
+    monkeypatch.setattr("builtins.open", full_open)
+    r = env.put("batch0001", "file0001", data[1000:2000], 1000, len(data))
+    assert r.status_code == 507 and r.get_json()["error"]["code"] == "insufficient_storage"
+    monkeypatch.undo()
+    assert env.req("get", "/v1/batches/batch0001/files/file0001").get_json()["received"] == 1000
+    r = env.put("batch0001", "file0001", data[1000:], 1000, len(data))
+    assert r.status_code == 200 and r.get_json()["verified"] is True
+
+
+def test_bad_batch_ids_get_no_lock(env):
+    st = env.app.intake.store
+    n = len(st._locks)
+    for i in range(50):
+        assert env.req("delete", f"/v1/batches/{'x' * 200}{i}").status_code == 404
+        assert env.req("post", f"/v1/batches/{'y' * 200}{i}/complete").status_code == 404
+    assert len(st._locks) == n
+    with pytest.raises(ValueError):
+        st.lock("../etc")
+
+
+def test_tokens_never_start_with_dash(tmp_path):
+    from dancecap.intake_server.auth import Devices
+    d = Devices(tmp_path)
+    toks = [d.pair(f"dev{i}") for i in range(64)]
+    assert all(t.startswith("hmi_") and 43 <= len(t) <= 64 for t in toks)

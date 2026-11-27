@@ -1416,4 +1416,66 @@ or not completed at all." The contract is `docs/FARM.md` section 7; this section
 - **Launcher**: `tools/PipelineMonitor/PipelineMonitor.exe [--view farm] [--dance D]` (rebuilt with `build.ps1`; the exe is only a
   trampoline), `head-movement/Tools/PipelineMonitor.cmd` and the Unity menu item are unchanged.
 - Tests: `tests/test_farm_monitor.py` (data layer, adapter, routes, actions' safety rules, archive, demo).
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    
+
+## 12. Linux, phone and remote access (2026-11-26)
+
+The monitor runs the same on Linux (`python -m dancecap.pipeline monitor --launch --no-window --replace` starts the
+daemon without a window; it binds 127.0.0.1:8790-8799 only). This section covers using it from a phone.
+
+### 12.1 Phone layout and the installable app
+
+- **Under 760 px wide** the takes sidebar is an off-canvas drawer, opened by the menu button at the left of the top bar
+  (it also carries the main links, because the top bar scrolls sideways there). The backdrop, the close button, Escape and
+  any navigation close it. Grids are one column, buttons and links are at least 44 px tall, the safe areas
+  (`env(safe-area-inset-*)`) are padded, and the page never scrolls sideways at 375 px (wide content scrolls inside its
+  own card). On the Farm map, a tap opens the second's tooltip as a sheet; a tap on it or elsewhere closes it. Desktop
+  layout is unchanged.
+- **PWA**: `manifest.webmanifest` lists `icon.svg` plus `icon-192.png`, `icon-512.png` (purpose any) and
+  `icon-maskable-512.png` (purpose maskable, about 20% padding on #1a1a19), rendered from `icon.svg`.
+  This machine's ImageMagick 7 has only its internal MSVG renderer (no rsvg), which drops the icon's grouped strokes (`magick icon.svg icon-512.png` gives a plain blue square), so render the SVG in a
+  browser instead (for example headless Chrome with a throwaway `--user-data-dir`, `--window-size=512,512
+  --screenshot`), then pad the maskable one onto #1a1a19 with `magick in.png -resize 410x410 -background '#1a1a19'
+  -gravity center -extent 512x512 icon-maskable-512.png`.
+  (The repository `.gitignore` ignores `*.png`; add these three with `git add -f`.)
+- **Service worker** (`static/sw.js`, registered by `app.js` only when `window.isSecureContext`: `http://127.0.0.1`,
+  `localhost` and https through `tailscale serve` qualify). Cache-first for the shell's css/js/icons/manifest only;
+  network-only for `/`, `index.html` (it carries the per-instance token), `/api/*`, media and anything with a query
+  string. The cache name carries the static revision (`sw.js?v=<static_rev>`), so a UI update installs a fresh worker
+  and drops the old cache. The CSP allows `worker-src 'self'` and `manifest-src 'self'`.
+
+### 12.2 Over USB
+
+`adb reverse tcp:8790 tcp:8790`, then open `http://127.0.0.1:8790/` on the phone. The Host is a loopback host, so
+nothing changes in the guard.
+
+### 12.3 Remote access through Tailscale (trusted-proxy mode, off by default)
+
+`tailscale serve --bg 8790` publishes the monitor at `https://<pc>.<tailnet>.ts.net/` while it stays bound to
+127.0.0.1; Tailscale adds the caller's `Tailscale-User-Login` header. The monitor accepts that hostname only in
+trusted-proxy mode, configured in `work/monitor/settings.json` (`PUT /api/settings` accepts only its known keys, so
+edit the file and restart the monitor with `--replace`):
+
+```json
+{"remote": {"enabled": true, "hosts": ["<pc>.<tailnet>.ts.net"], "allowed_logins": ["you@example.com"]}}
+```
+
+Rules (`server.py` `guard()`):
+
+- Off (the default) or a Host not in `hosts`: 403, as before.
+- A remote Host needs an allowed `Tailscale-User-Login` on **every** request: `/`, `index.html`, static files, media
+  and `/api/health` included. The check runs before `index()` puts the token in the page or sets the cookie.
+- Writes from a remote Host may carry `Origin: https://<that host>` (plus the usual `X-Monitor-Token`).
+- The session cookie is `Secure` on a remote Host or when `X-Forwarded-Proto: https`.
+- Loopback Hosts never need the header and behave exactly as before.
+- A host without a port in `hosts` matches that name on any port; with a port, only that port.
+
+Enabling it is your security decision: anyone with that Tailscale login gets the full monitor, including its write
+token. Pod approvals are still yours: the phone intake app can never approve pod spending (`docs/PHONE_INTAKE.md`).
+
+### 12.4 Phone intake card
+
+`GET /api/intake/batches` (cookie-guarded, read-only) lists the newest 20 `work/intake/*/batch.json` (batch_id, label,
+state, take, bytes, received, created, updated, files). The Farm view shows them in a "Phone intake" card (state,
+MB received / total, take), hidden when there are none. The intake server itself is `docs/PHONE_INTAKE.md`.
+
+- Tests: `tests/test_monitor_remote.py`.
