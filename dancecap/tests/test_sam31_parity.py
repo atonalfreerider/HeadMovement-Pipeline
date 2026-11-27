@@ -107,3 +107,28 @@ def test_code_tar_holds_package_and_take(tmp_path):
 
 def test_volume_rel_is_content_keyed():
     assert P.volume_rel("t", "abcdef0123456789") == "src/t/frames-abcdef012345.tar"
+
+
+def test_solo_speed_only_counts_unshared_phones(tmp_path):
+    def line(t, b, cam, sec, frames, wall):
+        return f'[parity {t}] {b} {cam}: ' + json.dumps({"frames": frames, "seconds": sec, "wall_s": wall})
+    (tmp_path / "sam21.log").write_text("\n".join([line("23:05:00", "sam21", "01", 100, 1000, 120),
+                                                   line("23:10:00", "sam21", "02", 100, 1000, 120), "noise"]))
+    (tmp_path / "sam31.log").write_text("\n".join([line("23:09:00", "sam31", "01", 150, 1000, 160),   # overlaps sam21
+                                                   line("23:12:30", "sam31", "07", 105, 1000, 140),   # starts 23:10:10
+                                                   line("23:15:00", "sam31", "09", 103, 1000, 145)]))
+    out = P.solo_speed(tmp_path)
+    assert out["sam21"] == {"cams": [], "s_per_frame": None}
+    assert out["sam31"]["cams"] == ["07", "09"] and out["sam31"]["s_per_frame"] == 0.104
+
+
+def test_install_publish_is_no_clobber(tmp_path):
+    """install.sh's volume writes: per-writer temp names, first complete copy wins, the loser's temp is removed."""
+    src = (sam_pod.ENV_DIR / "install.sh").read_text()
+    fn = src[src.index("publish() {"):src.index("\n}\n", src.index("publish() {")) + 3]
+    for must in ("tmp.$WRITER", ".sha256", "drop_vtar", "store_env"):
+        assert must in src
+    script = fn + f"""cd {tmp_path}; echo a > a; echo b > b
+publish a T; echo "rc$?"; publish b T; echo "rc$?"; cat T; ls b 2>/dev/null || echo gone"""
+    out = subprocess.run(["bash", "-c", script], capture_output=True, text=True).stdout.split()
+    assert out == ["rc0", "rc1", "a", "gone"]

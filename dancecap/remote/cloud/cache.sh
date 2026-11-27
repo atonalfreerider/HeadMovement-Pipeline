@@ -8,7 +8,7 @@
 #   HM_CACHE_MODE=dir     HM_CACHE_DIR=/hmvol/hm/cache            (Runpod network volume hm-farm, EU-RO-1)
 #   HM_CACHE_MODE=rclone  HM_CACHE_REMOTE=hmdrive:hm-farm/cache   (Google Drive; rclone.conf placed by the session, 0600)
 #   HM_CACHE_MODE=none    (a plain pod: every get misses, every put is a no-op)
-# Writes go to <key>.part first and are renamed, so a killed upload never leaves a truncated cache entry.
+# Writes go to <key>.part.<writer> first and are renamed, so a killed upload never leaves a truncated cache entry.
 
 hm_cache_get() {  # key dest
   local key=$1 dest=$2
@@ -22,12 +22,13 @@ hm_cache_get() {  # key dest
 }
 
 hm_cache_put() {  # src key
-  local src=$1 key=$2
+  # a per-writer temp name: two pods on one volume never write into the same .part (the last complete rename wins)
+  local src=$1 key=$2 part="part.${RUNPOD_POD_ID:-$(hostname)}.$$"
   case "${HM_CACHE_MODE:-none}" in
-    dir)    mkdir -p "$(dirname "$HM_CACHE_DIR/$key")" && cp "$src" "$HM_CACHE_DIR/$key.part" &&
-              mv -f "$HM_CACHE_DIR/$key.part" "$HM_CACHE_DIR/$key" ;;
-    rclone) rclone copyto --drive-chunk-size 128M "$src" "$HM_CACHE_REMOTE/$key.part" &&
-              rclone moveto "$HM_CACHE_REMOTE/$key.part" "$HM_CACHE_REMOTE/$key" ;;
+    dir)    mkdir -p "$(dirname "$HM_CACHE_DIR/$key")" && cp "$src" "$HM_CACHE_DIR/$key.$part" &&
+              mv -f "$HM_CACHE_DIR/$key.$part" "$HM_CACHE_DIR/$key" || { rm -f "$HM_CACHE_DIR/$key.$part"; return 1; } ;;
+    rclone) rclone copyto --drive-chunk-size 128M "$src" "$HM_CACHE_REMOTE/$key.$part" &&
+              rclone moveto "$HM_CACHE_REMOTE/$key.$part" "$HM_CACHE_REMOTE/$key" ;;
     *)      return 0 ;;
   esac
 }

@@ -16,13 +16,22 @@ DANCECAP_CLOUD_PROVIDER=runpod ...                 # override for any driver tha
 
 * **Runpod**: live $/h and stock from the v2 GPU catalog, per GPU x {COMMUNITY, SECURE, EU-RO-1 SECURE+VOL}. The volume
   route needs stock in the volume's data center (EU-RO-1, Secure Cloud only); with a warm cache its setup is
-  `setup_min_warm` instead of `setup_min_cold`. Minutes = boot + setup + compute / speed factor + transfer.
+  `setup_min_warm` instead of `setup_min_cold`. Minutes = boot + setup + compute / speed factor + transfer. A volume offer
+  launches only through the volume route (`pod_session(clouds=["SECURE+VOL"])`: that data center, volume mounted), so
+  the pod is the one quoted; without stock there it is unavailable and the router tries the next offer.
 * **Colab**: compute units are prepaid by the subscription, so the marginal cost is $0 (`colab.unit_value_usd`) while the
   balance minus a 10-unit reserve covers the estimate (units = units/h x minutes). Infeasible when: no transport attached,
   balance too low, > 12 h, VRAM / compute capability out of range (T4 is Turing: never for SAM 3.1), or a premium GPU
-  (H100, G4) that AI Pro does not include. A failed GPU assignment falls through to the next offer.
-* Rank = $ (+ `time_value_usd_per_hr` x hours, default 0 = pure cost), then minutes. A feasible Colab offer therefore wins;
-  set a time value if a 3x slower L4 should lose to a $0.34/h 4090.
+  (H100, G4) that AI Pro does not include, or the job sets `interruptible_ok=False` (AI Pro has no background
+  execution: a Colab VM can be reclaimed mid-run). A failed GPU assignment falls through to the next offer.
+  Colab status is cached in `work/cloud/colab_status.json`: 10 min when available, 60 s when not (so signing in or
+  starting the runner shows up on the next plan); `python -m dancecap.cloud status` always re-probes.
+* Runpod feasibility under a job's `max_cost` uses `remote.pod_session`'s own worst case, price x (max_minutes + 6 min
+  start timeout), with max_minutes = 1.5 x estimate + 10: an offer the plan calls feasible is never refused at create.
+* Rank = (1) for a job with `cache_keys`, offers on a persistent cache first (the EU-RO-1 volume route, Colab with the
+  Drive cache), fresh disks after them as the fallback (e.g. no stock in EU-RO-1); (2) $ (+ `time_value_usd_per_hr` x
+  hours, default 0 = pure cost); (3) Colab units (all Colab offers are $0: L4 at 1.7 u/h beats A100 at 5.4 u/h);
+  (4) minutes. A feasible Colab offer therefore wins; set a time value if a 3x slower L4 should lose to a 4090.
 
 ## Persistent volumes (owner rule 2026-11-26)
 
@@ -36,7 +45,9 @@ One cache layout (`cache/env/*.tar`, `cache/weights/...`, `cache/code/...`) on t
 | Colab runner | the same Drive folder, mounted by the notebook | `/content/drive/MyDrive/hm-farm/cache` (`dir`) |
 
 A job's install script restores its venv tar and checkpoints from the cache and pushes them back after a cold build.
-`work/cloud/cache_index.json` tells the router which keys each backend holds (`cache-refresh` lists Drive).
+`work/cloud/cache_index.json` tells the router which keys each backend holds: a Runpod volume session checks the job's
+`cache_keys` on the volume before the pod is deleted and records them; `cache-refresh` lists Drive. A fresh-disk pod
+gets `HM_CACHE_MODE=none` (nothing cached), which is why cached jobs prefer the volume.
 
 ## Colab transports
 
@@ -45,7 +56,11 @@ A job's install script restores its venv tar and checkpoints from the cache and 
    `work/cloud/colab_ledger.json` and the measured units/h in `work/cloud/colab_rates.json`.
 2. **queue** (fallback): `remote/colab/runner.ipynb`, opened by the owner in a browser tab. It mounts Drive, heartbeats,
    runs job specs from `hm-farm/colab/queue/`, writes `done/<id>.json`, and releases the GPU after 10 idle minutes.
-   Colab counts as available only while the heartbeat is < 3 min old.
+   Colab counts as available only while the heartbeat is < 3 min old and not `stopping`. The heartbeat carries no
+   compute-unit balance; a queue offer is still feasible (the runtime is already assigned), marked "balance unknown".
+   CLI sessions always run `colab stop` first in their cleanup (bookkeeping after it; the live units/h is read right
+   after the VM is assigned, not at the end), and a `colab new` that times out is stopped best-effort and reported as
+   unavailable so the router moves on.
 
 ## One-time owner steps
 

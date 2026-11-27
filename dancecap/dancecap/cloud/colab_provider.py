@@ -50,6 +50,23 @@ def colab_bin() -> str | None:
                                      if (Path.home() / ".local/bin/colab").exists() else None)
 
 
+SSH_KEYS = ("id_ed25519", "id_ecdsa", "id_rsa", "runpod_dancecap")
+
+
+def ssh_identity(cfg: dict) -> str | None:
+    """The key `colab ssh` sends: colab.ssh_identity in the config, else the first of ~/.ssh/{SSH_KEYS} with a .pub.
+    The CLI itself only tries the default names, and this PC's only key is runpod_dancecap (2026-11-26: without -i,
+    every `colab ssh` failed with rc 255, "no SSH public key found in ~/.ssh/")."""
+    want = ((cfg or {}).get(NAME) or {}).get("ssh_identity")
+    if want:
+        return str(Path(want).expanduser())
+    for k in SSH_KEYS:
+        p = Path.home() / ".ssh" / k
+        if p.is_file() and p.with_suffix(".pub").is_file():
+            return str(p)
+    return None
+
+
 def parse_usage(text: str) -> dict:
     """`colab usage` -> {balance, rate, active} (the CLI prints 'Current balance: N compute units', 'Usage rate: R/hr',
     'Active assignments: N')."""
@@ -156,13 +173,17 @@ class ColabProvider:
         return p.returncode == 0 and f"{self.c['drive_remote']}:" in p.stdout.split()
 
     def status(self, refresh: bool = False) -> dict:
-        """{available, transport, balance, accelerators, drive_cache, why} - cached for status_ttl_s in work/cloud."""
+        """{available, transport, balance, accelerators, drive_cache, why} - cached in work/cloud for status_ttl_s when
+        available, status_neg_ttl_s (60 s) when not; refresh=True (`python -m dancecap.cloud status`) always re-probes."""
         if self._status is not None and not refresh:
             return self._status
         if self.use_cached_status and not refresh:
             try:
                 st = json.loads(Path(self.status_file).read_text(encoding="utf-8"))
-                if self.now() - float(st.get("ts", 0)) < float(self.c["status_ttl_s"]):
+                # a negative result is kept only briefly: once the owner signs in / starts the runner, the next plan
+                # sees it (a positive one for status_ttl_s)
+                ttl = self.c["status_ttl_s"] if st.get("available") else self.c.get("status_neg_ttl_s", 60)
+                if self.now() - float(st.get("ts", 0)) < float(ttl):
                     self._status = st
                     return st
             except (OSError, ValueError):
@@ -225,6 +246,8 @@ class ColabProvider:
                 why.append(f"{gb:.0f} GB < {job.min_vram_gb:.0f} GB")
             if cc < job.min_cc or (job.max_cc is not None and cc > job.max_cc):
                 why.append(f"sm {cc} outside the job's range")
+            if not job.interruptible_ok and c.get("plan") != "ai_ultra":
+                why.append("job cannot resume and a Colab VM can be reclaimed (no background execution on AI Pro)")
             if minutes > float(c["max_runtime_h"]) * 60:
                 why.append(f"{minutes / 60:.1f} h over the {c['max_runtime_h']} h runtime cap")
             if balance is None and st.get("transport") != "queue":
@@ -267,14 +290,16 @@ class ColabProvider:
             raise ProviderUnavailable(f"colab new --gpu {gpu} failed (rc {p.returncode}): {(p.stderr or '')[-200:]}")
         t0 = self.now()
         sess = ColabCliSession(self, b, name, C.env_for(NAME, self.cfg))
+        u: dict = {}
         try:
+            # the live units/h while this VM is assigned, read once at the start (not in the cleanup: there `colab stop`
+            # goes first, so nothing - a hung or failing `colab usage`, an interrupt - can leave the VM spending units)
+            u = self._usage(b, timeout=30)
             if self.status().get("drive_cache"):
                 sess.setup_drive_cache()
             yield sess
         finally:
-            # the live rate first, only if cheap and safe; then STOP (always), then the bookkeeping (best effort)
-            u = self._usage(b, timeout=30)
-            stopped = self._stop(b, name)
+            stopped = self._stop(b, name)   # FIRST and always; never raises
             try:
                 if u.get("rate") and u.get("active") == 1:   # this session's live rate (the only assignment)
                     record_rate(offer.gpu, u["rate"])
@@ -320,7 +345,9 @@ class ColabCliSession:
         return f"export {exports} HM_WORK={self.workdir}; mkdir -p {self.workdir}; {cmd}"
 
     def run(self, cmd: str, check: bool = True, timeout: float | None = None, **_) -> int:
-        args = [self.b, "ssh", "-s", self.name, "--", "bash", "-lc", self._wrap(cmd)]
+        ident = ssh_identity(self.prov.cfg)
+        args = [self.b, "ssh", "-s", self.name] + (["-i", ident] if ident else []) + ["--", "bash", "-lc",
+                                                                                     self._wrap(cmd)]
         if self.prov.sh is _default_sh:
             proc = subprocess.run(args, timeout=timeout)   # streams to the console
             rc = proc.returncode

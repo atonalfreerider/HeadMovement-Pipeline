@@ -40,7 +40,8 @@ class CloudJob:
     cache_keys: list[str] = field(default_factory=list)
     inputs_on: list[str] = field(default_factory=list)   # provider names whose volume already holds the inputs
     max_cost: float | None = None                         # $ ceiling for a paid option
-    interruptible_ok: bool = True                         # a job that can resume after a Colab VM is reclaimed
+    interruptible_ok: bool = True                         # False = cannot resume: no Colab VM (AI Pro has no
+                                                          # background execution; the VM can be reclaimed)
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -96,7 +97,8 @@ DEFAULTS: dict = {
         "assign_min": 1.5,
         "transport": "auto",                # "cli" (official google-colab-cli), "queue" (runner notebook), "auto"
         "heartbeat_fresh_s": 180,
-        "status_ttl_s": 600,
+        "status_ttl_s": 600,                # an available status is reused this long (work/cloud/colab_status.json)
+        "status_neg_ttl_s": 60,             # an unavailable one only this long (owner may be signing in right now)
         "drive_remote": "hmdrive",          # rclone remote name of the owner's Google Drive
         "drive_root": "hm-farm",            # folder on Drive = the Colab persistent volume
     },

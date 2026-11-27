@@ -148,24 +148,62 @@ function linkLabel(a) {
   return "Open";
 }
 
+// ------------------------------------------------------------------------------------------------ phone drawer
+// Under 760 px the takes sidebar is an off-canvas drawer (the ☰ button in the top bar). It also carries the main links,
+// since the top bar scrolls sideways there. On a phone the desktop "collapsed" pref does not apply: the drawer is either
+// open or off screen, and its « button closes it.
+const mqPhone = window.matchMedia ? window.matchMedia("(max-width: 760px)") : { matches: false, addEventListener() {} };
+const isPhone = () => !!mqPhone.matches;
+const menuBtn = document.getElementById("menu-btn");
+const backdrop = document.getElementById("drawer-backdrop");
+let drawerStateFetch = null;
+
+function setDrawer(open) {
+  open = !!open && isPhone();
+  document.body.classList.toggle("drawer-open", open);
+  if (menuBtn) menuBtn.setAttribute("aria-expanded", open ? "true" : "false");
+  if (backdrop) backdrop.hidden = !open;
+  if (!open) return;
+  renderSidebar(true);
+  // the farm view does not poll /api/state: fetch it once so the drawer lists the takes
+  if (!app.state && !drawerStateFetch) {
+    drawerStateFetch = api.get("/api/state").then((d) => { if (!app.state) app.state = d; renderSidebar(true); })
+      .catch(() => null).finally(() => { drawerStateFetch = null; });
+  }
+}
+if (menuBtn) menuBtn.addEventListener("click", () => setDrawer(!document.body.classList.contains("drawer-open")));
+if (backdrop) backdrop.addEventListener("click", () => setDrawer(false));
+mqPhone.addEventListener && mqPhone.addEventListener("change", () => { setDrawer(false); renderSidebar(true); });
+
+function drawerNav() {
+  const r = app.route || {};
+  const links = [["#/", "Farm", "farm"], ["#/legacy", "Older tools", "dashboard"], ["#/new", "New capture", "wizard"],
+    ["#/runpod", "Runpod", "runpod"], ["#/runs", "Runs", "runs"], ["#/logs", "Logs", "logs"], ["#/settings", "Settings", "settings"]];
+  return h("nav", { class: "side-nav", "aria-label": "Main (drawer)" },
+    links.map(([href, label, name]) => h("a", { href, class: r.name === name ? "active" : "" }, label)));
+}
+
 let sideFp = null;
 function renderSidebar(force) {
-  const collapsed = prefs.get("side_collapsed", false);
+  const phone = isPhone();
+  const collapsed = prefs.get("side_collapsed", false) && !phone;
   document.body.classList.toggle("side-collapsed", collapsed);
   const takes = app.state ? app.state.takes || [] : null;
   const cur = app.route && app.route.take;
-  const fp = fingerprint({ takes, cur, collapsed });
+  const fp = fingerprint({ takes, cur, collapsed, phone, route: app.route && app.route.name });
   if (!force && fp === sideFp) return;
   sideFp = fp;
   const head = h("div", { class: "side-head" },
     collapsed ? null : h("span", { class: "side-title" }, "Takes"),
     collapsed ? null : h("a", { class: "btn small", href: "#/new", title: "New capture (g n)" }, "+ New"),
-    h("button", { class: "icon-btn", title: collapsed ? "Show the takes list" : "Hide the takes list",
-      "aria-label": "Toggle takes list", onclick: () => { prefs.set("side_collapsed", !collapsed); renderSidebar(true); } },
-    collapsed ? "»" : "«"));
+    h("button", { class: "icon-btn", title: phone ? "Close the menu" : collapsed ? "Show the takes list" : "Hide the takes list",
+      "aria-label": phone ? "Close menu" : "Toggle takes list",
+      onclick: () => { if (phone) { setDrawer(false); return; } prefs.set("side_collapsed", !collapsed); renderSidebar(true); } },
+    phone ? "✕" : collapsed ? "»" : "«"));
   if (collapsed) { replace(el.side, head); return; }
-  if (!takes) { replace(el.side, head, h("div", { class: "muted pad" }, "loading…")); return; }
-  replace(el.side, head, takes.length ? takes.map((t) => sideTake(t, t.take === cur))
+  const nav = phone ? drawerNav() : null;
+  if (!takes) { replace(el.side, nav, head, h("div", { class: "muted pad" }, "loading…")); return; }
+  replace(el.side, nav, head, takes.length ? takes.map((t) => sideTake(t, t.take === cur))
     : h("div", { class: "muted pad" }, "No takes yet. ", h("a", { href: "#/new" }, "Create one")));
 }
 
@@ -384,7 +422,7 @@ app.render = async function render() {
 };
 let viewLoadFailed = false;
 
-window.addEventListener("hashchange", () => { closeAllDialogs(); app.render(); });
+window.addEventListener("hashchange", () => { closeAllDialogs(); setDrawer(false); app.render(); });
 
 // ------------------------------------------------------------------------------------------------ keyboard
 
@@ -402,6 +440,7 @@ document.addEventListener("keydown", (e) => {
   if (MODIFIER_KEYS.has(e.key)) return; // Shift alone keeps a pending chord alive
   if (isTextEntry(e.target)) return;
   if (dialogOpen()) { gPending = 0; return; }
+  if (e.key === "Escape" && document.body.classList.contains("drawer-open")) { setDrawer(false); e.preventDefault(); return; }
   const now = Date.now();
   // 1. A pending "g" chord comes FIRST: its second key never reaches the view ("g t" = go to takes, never Video
   //    Review's T = tripod; "g n" = new capture, never N = narrate). Any other key just ends the chord.
@@ -450,6 +489,19 @@ async function followFocus() {
   }
 }
 
+// ------------------------------------------------------------------------------------------------ PWA
+// The service worker (sw.js) caches only the shell's css/js/icons, never index.html (it carries the token) or /api/*.
+// Browsers allow it only in a secure context: http://127.0.0.1 and localhost count, as does https through
+// `tailscale serve`. The static revision versions its cache: a UI update installs a fresh worker.
+async function registerServiceWorker() {
+  if (!("serviceWorker" in navigator) || !window.isSecureContext) return;
+  try {
+    const hl = await api.get("/api/health").catch(() => null);
+    const rev = (hl && hl.static_rev) || "0";
+    await navigator.serviceWorker.register(`sw.js?v=${encodeURIComponent(rev)}`, { scope: "./" });
+  } catch (e) { console.info("[monitor] no service worker:", e && e.message); }
+}
+
 // ------------------------------------------------------------------------------------------------ boot
 
 (async function boot() {
@@ -472,6 +524,7 @@ async function followFocus() {
   schedule();
   followFocus();
   setInterval(followFocus, 3000);
+  registerServiceWorker();
   document.addEventListener("visibilitychange", () => { if (!document.hidden) followFocus(); });
 })();
 

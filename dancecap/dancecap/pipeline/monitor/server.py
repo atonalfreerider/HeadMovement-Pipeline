@@ -42,7 +42,7 @@ REVIEW_EXT = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".mp4", ".json", ".txt"}
 MEDIA_EXT = set(takes.VIDEO_EXT) | set(takes.AUDIO_EXT) | set(takes.IMAGE_EXT)
 SETTINGS_KEYS = {"shell": ("edge-app", "browser", "pywebview"), "theme": ("dark", "light", "system")}
 CSP = ("default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; "
-       "style-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
+       "style-src 'self' 'unsafe-inline'; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'")
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
 
@@ -339,18 +339,41 @@ def create_app(m: Monitor):
     # server, a monitor on 8791) can never overwrite this one's session cookie.
     cookie_name = f"dcm_{m.port}"
 
+    def remote_cfg() -> dict:
+        """Trusted-proxy mode (docs/PIPELINE_MONITOR.md 'Linux, phone and remote access'): off unless
+        work/monitor/settings.json has remote.enabled = true. `tailscale serve` forwards the tailnet hostname and adds
+        the caller's Tailscale-User-Login; the monitor itself stays bound to 127.0.0.1."""
+        r = m.settings.get("remote") if isinstance(m.settings.get("remote"), dict) else {}
+        return {"enabled": r.get("enabled") is True,
+                "hosts": [str(h).strip().lower() for h in r.get("hosts") or [] if str(h).strip()],
+                "allowed_logins": [str(x).strip() for x in r.get("allowed_logins") or [] if str(x).strip()]}
+
+    def is_remote_host(host: str) -> bool:
+        rc = remote_cfg()
+        if not rc["enabled"]:
+            return False
+        host = (host or "").strip().lower()
+        name = host.rsplit(":", 1)[0] if not host.endswith("]") else host
+        return any(host == h or (":" not in h and name == h) for h in rc["hosts"])
+
     @app.before_request
     def guard():
         allowed = {f"127.0.0.1:{m.port}", f"localhost:{m.port}", f"[::1]:{m.port}"}
-        if request.host not in allowed:
+        remote = request.host not in allowed and is_remote_host(request.host)
+        if request.host not in allowed and not remote:
             raise ApiError(403, "forbidden", "host not allowed")
+        if remote:   # EVERY request through the proxy, before index() hands out the token or the cookie
+            login = (request.headers.get("Tailscale-User-Login") or "").strip()
+            if not login or login not in remote_cfg()["allowed_logins"]:
+                raise ApiError(403, "forbidden", "this Tailscale login is not allowed")
         m.last_request = time.time()
         # details.auth marks "this window's credentials are not this server's" (the UI reloads itself once)
         if request.method in ("POST", "PUT", "PATCH", "DELETE"):
             if not secrets.compare_digest(request.headers.get("X-Monitor-Token", ""), m.token):
                 raise ApiError(403, "forbidden", "missing or wrong X-Monitor-Token", {"auth": "token"})
             origin = request.headers.get("Origin")
-            if origin and origin not in {f"http://{h}" for h in allowed}:
+            origins = {f"http://{h}" for h in allowed} | ({f"https://{request.host}"} if remote else set())
+            if origin and origin not in origins:
                 raise ApiError(403, "forbidden", "cross-origin write")
             if (request.mimetype or request.content_length) and request.mimetype != "application/json":
                 raise ApiError(400, "bad_request", "Content-Type must be application/json")
@@ -389,7 +412,8 @@ def create_app(m: Monitor):
                     "<li><a style='color:#8cf' href='/api/runpod'>/api/runpod</a></li></ul></body></html>")
         resp = Response(html, mimetype="text/html")
         resp.headers["Cache-Control"] = "no-store"
-        resp.set_cookie(cookie_name, m.cookie, httponly=True, samesite="Strict", path="/")
+        secure = request.headers.get("X-Forwarded-Proto") == "https" or is_remote_host(request.host)
+        resp.set_cookie(cookie_name, m.cookie, httponly=True, samesite="Strict", path="/", secure=secure)
         return resp
 
     @app.get("/<path:name>")
@@ -1600,6 +1624,23 @@ def create_app(m: Monitor):
             return Response(status=304, headers={"ETag": tag})
         return Response(p.read_bytes(), mimetype="image/png" if name.endswith(".png") else "text/html",
                         headers={"ETag": tag, "Cache-Control": "private, max-age=3600"})
+
+    @app.get("/api/intake/batches")
+    def intake_batches():
+        """Phone intake batches (dancecap.intake_server), read-only from work/intake/*/batch.json, newest first."""
+        d = paths.work() / "intake"
+        out = []
+        if d.is_dir():
+            for p in d.glob("*/batch.json"):
+                doc = read_json(p, None)
+                if not isinstance(doc, dict):
+                    continue
+                out.append({"batch_id": str(doc.get("batch_id") or p.parent.name), "label": doc.get("label"),
+                            "state": doc.get("state"), "take": doc.get("take"), "bytes": doc.get("bytes"),
+                            "received": doc.get("received"), "created": doc.get("created"),
+                            "updated": doc.get("updated"), "files": len(doc.get("files") or [])})
+        out.sort(key=lambda x: (x.get("created") or 0, x.get("updated") or 0), reverse=True)
+        return ok({"batches": out[:20]})
 
     # ------------------------------------------------------------------ farm (defrag map; docs/FARM.md section 7)
     from . import farm_routes

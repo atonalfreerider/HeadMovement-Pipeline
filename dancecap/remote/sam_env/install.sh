@@ -11,6 +11,13 @@
 #   weights/sam2/sam2.1_hiera_large.pt                 Meta CDN, sha256-checked (SAM2_URL / SAM2_SHA256 from dancecap.front_pod)
 # Writes $PREFIX/env.sh (SAM_PY, DANCECAP_SAM31_CKPT, DANCECAP_SAM2_CKPT, SAM3_COMMIT) for the callers to source.
 #
+# Concurrent pods on one volume (review 2026-11-26): every writer uses its own temp name (<file>.tmp.<pod>.<pid>) and
+# publishes with a no-clobber rename (the first complete copy wins, later ones are dropped), so two pods never interleave
+# bytes in one file. The env tar has a <tar>.sha256 sidecar (written by the winner only); a reader checks it before
+# unpacking, and a tar that fails the check, the unpack or the import check is removed from the volume and the environment
+# is rebuilt (and stored again). Checkpoints: SAM 2.1 against its pinned sha256, SAM 3.1 against the sha256 Hugging Face
+# lists for the LFS file, recorded in a .sha256 sidecar next to it (a copy without one is hashed once and recorded).
+#
 # Pins: python 3.12 (uv-managed, inside $PREFIX so the tar is self-contained), torch 2.10.0 / torchvision 0.25.0 on cu128 when the
 # driver is >= 570 else cu126 (the E5 rule), facebookresearch/sam3 @ 7f473cf (mamma-turing/requirements pin), facebookresearch/sam2
 # @ 2b90b9f (the production commit, remote/bootstrap.sh feature_dancers; built without its optional CUDA extension: torch 2.10 needs
@@ -39,44 +46,88 @@ log "key $KEY $CU; volume ${VROOT:-none}; gpu $GPU driver ${DRV:-none}; $(nproc)
 WDIR=${VROOT:+$VROOT/weights}
 WDIR=${WDIR:-$PREFIX/weights}
 
+WRITER=${RUNPOD_POD_ID:-$(hostname)}.$$
+
+# publish SRC as DST unless DST already exists (atomic no-clobber rename on one filesystem; `mv -n` exits 0 either way,
+# so the outcome is read from SRC still being there). 0 = ours was published, 1 = another writer's copy was already there.
+publish() {
+  mv -n "$1" "$2" 2>/dev/null
+  if [ -e "$1" ]; then rm -f "$1"; return 1; fi
+  return 0
+}
+sha_of() { sha256sum "$1" | cut -c1-64; }
+
 # 1. weights (in the background: they download while the environment unpacks / builds)
 fetch_weights() {
   mkdir -p "$WDIR/sam3.1" "$WDIR/sam2" || return 1
-  local ok=0
-  if [ ! -s "$WDIR/sam2/sam2.1_hiera_large.pt" ]; then
-    curl -fsSL --retry 3 -o "$WDIR/sam2/sam2.1_hiera_large.pt.part" "$SAM2_URL" &&
-      [ "$(sha256sum "$WDIR/sam2/sam2.1_hiera_large.pt.part" | cut -c1-64)" = "$SAM2_SHA256" ] &&
-      mv "$WDIR/sam2/sam2.1_hiera_large.pt.part" "$WDIR/sam2/sam2.1_hiera_large.pt" || { echo "[sam_env] SAM 2.1 checkpoint fetch/sha256 failed"; ok=1; }
+  local ok=0 f part
+  f=$WDIR/sam2/sam2.1_hiera_large.pt
+  if [ -s "$f" ] && [ ! -s "$f.sha256" ]; then   # a copy from before the sidecars: check it once against the pin
+    if [ "$(sha_of "$f")" = "$SAM2_SHA256" ]; then echo "$SAM2_SHA256" > "$f.sha256.tmp.$WRITER" && publish "$f.sha256.tmp.$WRITER" "$f.sha256"
+    else echo "[sam_env] SAM 2.1 checkpoint on the volume fails its sha256: replaced"; rm -f "$f"; fi
   fi
-  if [ ! -s "$WDIR/sam3.1/sam3.1_multiplex.pt" ]; then
+  if [ ! -s "$f" ]; then
+    part=$f.part.$WRITER
+    if curl -fsSL --retry 3 -o "$part" "$SAM2_URL" && [ "$(sha_of "$part")" = "$SAM2_SHA256" ]; then
+      echo "$SAM2_SHA256" > "$f.sha256.tmp.$WRITER"
+      publish "$part" "$f"; publish "$f.sha256.tmp.$WRITER" "$f.sha256"
+    else
+      rm -f "$part"; echo "[sam_env] SAM 2.1 checkpoint fetch/sha256 failed"; ok=1
+    fi
+  fi
+  f=$WDIR/sam3.1/sam3.1_multiplex.pt
+  if [ -s "$f" ] && [ -s "$f.sha256" ] && [ -s "$WDIR/sam3.1/config.json" ]; then
+    :   # published with its hash (checked at download)
+  elif [ -s "$f" ] && [ -s "$WDIR/sam3.1/config.json" ]; then   # from before the sidecars: record its hash once
+    sha_of "$f" > "$f.sha256.tmp.$WRITER" && publish "$f.sha256.tmp.$WRITER" "$f.sha256"
+  else
     if [ -z "${HF_TOKEN:-}" ]; then echo "[sam_env] HF_TOKEN not set: SAM 3.1 checkpoint not fetched"; return 1; fi
     python3 -m pip install -q "huggingface_hub==0.36.0" || return 1
-    python3 - "$WDIR/sam3.1" <<'PY' || ok=1
-import sys, time
-from huggingface_hub import hf_hub_download   # reads HF_TOKEN from the environment; never printed
+    # into a private dir on the pod's own disk (never a shared download dir on the volume), verified, then published
+    local tmpd
+    tmpd=$(mktemp -d /tmp/hmsam31.XXXXXX) || return 1
+    python3 - "$tmpd" <<'PY' || ok=1
+import hashlib, sys, time
+from huggingface_hub import HfApi, hf_hub_download   # reads HF_TOKEN from the environment; never printed
 t = time.time()
+d = sys.argv[1]
 try:
+    info = HfApi().model_info("facebook/sam3.1", files_metadata=True)
+    want = {s.rfilename: (s.lfs.sha256 if s.lfs else None) for s in info.siblings}
     for f in ("config.json", "sam3.1_multiplex.pt"):
-        hf_hub_download("facebook/sam3.1", f, local_dir=sys.argv[1])
+        p = hf_hub_download("facebook/sam3.1", f, local_dir=d)
+        h = hashlib.sha256()
+        with open(p, "rb") as fh:
+            for b in iter(lambda: fh.read(1 << 24), b""):
+                h.update(b)
+        if want.get(f) and h.hexdigest() != want[f]:
+            raise RuntimeError(f"{f}: sha256 {h.hexdigest()[:12]} != listed {want[f][:12]}")
+        open(f"{p}.sha256", "w").write(h.hexdigest() + "\n")
 except Exception as e:
     print(f"[sam_env] facebook/sam3.1: {type(e).__name__}: {str(e).splitlines()[0][:200]}", flush=True)
     sys.exit(1)
-print(f"[sam_env] facebook/sam3.1 sam3.1_multiplex.pt in {time.time() - t:.0f} s", flush=True)
+print(f"[sam_env] facebook/sam3.1 sam3.1_multiplex.pt in {time.time() - t:.0f} s (sha256 checked)", flush=True)
 PY
+    if [ $ok -eq 0 ]; then
+      for n in config.json config.json.sha256 sam3.1_multiplex.pt sam3.1_multiplex.pt.sha256; do
+        cp "$tmpd/$n" "$WDIR/sam3.1/$n.tmp.$WRITER" && publish "$WDIR/sam3.1/$n.tmp.$WRITER" "$WDIR/sam3.1/$n" || true
+      done
+      # another pod published first: its file is used; it must carry the same hash
+      # (its sidecar may not be published yet: then hash the checkpoint itself)
+      [ "$(cat "$f.sha256" 2>/dev/null || sha_of "$f")" = "$(cut -c1-64 "$tmpd/sam3.1_multiplex.pt.sha256")" ] ||
+        { echo "[sam_env] SAM 3.1 checkpoint on the volume has another hash than the download"; ok=1; }
+    fi
+    rm -rf "$tmpd"
   fi
   return $ok
 }
 ( fetch_weights ) > /tmp/hmsam_weights.log 2>&1 &
 W_PID=$!
 
-# 2. the environment: unpack the volume's tar, else build it (and store it there)
-if [ -x "$PREFIX/venv/bin/python" ] && [ -f "$PREFIX/.key" ] && [ "$(cat "$PREFIX/.key")" = "$KEY-$CU" ]; then
-  log "environment already at $PREFIX"
-elif [ -n "$VROOT" ] && [ -s "$VROOT/env/sam/$TARNAME" ]; then
-  rm -rf "$PREFIX"; tar xf "$VROOT/env/sam/$TARNAME" -C / || { log "unpack failed"; exit 4; }
-  log "unpacked $TARNAME from the volume ($(du -sh "$PREFIX" | cut -f1))"
-else
-  log "building the environment ($TARNAME not on the volume)"
+# 2. the environment: unpack the volume's tar (sha256-checked), else build it (and store it there)
+VTAR=${VROOT:+$VROOT/env/sam/$TARNAME}
+build_env() {
+  log "building the environment"
   rm -rf "$PREFIX"; mkdir -p "$PREFIX"
   command -v uv > /dev/null || python3 -m pip install -q uv || exit 5
   uv python install -q 3.12 || exit 6
@@ -96,15 +147,25 @@ else
   echo "$KEY-$CU" > "$PREFIX/.key"
   uv pip freeze --python "$PY" > "$PREFIX/pip_freeze.txt" 2>/dev/null
   log "built ($(du -sh "$PREFIX" | cut -f1))"
-  if [ -n "$VROOT" ]; then
-    mkdir -p "$VROOT/env/sam" && tar cf "$VROOT/env/sam/$TARNAME.tmp" -C / "${PREFIX#/}" &&
-      mv "$VROOT/env/sam/$TARNAME.tmp" "$VROOT/env/sam/$TARNAME" && log "stored $TARNAME on the volume"
+}
+store_env() {   # per-writer temp tar + sidecar; the first complete tar wins, its writer publishes the sidecar
+  [ -n "$VROOT" ] || return 0
+  local t=$VTAR.tmp.$WRITER
+  mkdir -p "$VROOT/env/sam" && tar cf "$t" -C / "${PREFIX#/}" || { rm -f "$t"; log "could not store $TARNAME"; return 0; }
+  sha_of "$t" > "$t.sha256"
+  if publish "$t" "$VTAR"; then
+    publish "$t.sha256" "$VTAR.sha256" || true
+    log "stored $TARNAME on the volume"
+  else
+    rm -f "$t.sha256"; log "$TARNAME was stored by another pod meanwhile: kept theirs"
   fi
-fi
-PY=$PREFIX/venv/bin/python
-
-# 3. imports (+ CUDA when there is a GPU)
-"$PY" - "$GPU" <<'PY' || { echo "[sam_env] import check failed"; exit 13; }
+}
+drop_vtar() {   # a bad cache entry: remove it so this pod (and the next) rebuild instead of failing on it again
+  log "volume tar $TARNAME unusable ($1): removed, rebuilding"
+  rm -f "$VTAR" "$VTAR.sha256"
+}
+check_imports() {
+  "$PREFIX/venv/bin/python" - "$GPU" <<'PY'
 import sys
 import numpy, cv2, torch
 import sam2
@@ -119,6 +180,35 @@ if sys.argv[1] == "1":
     msg += f" cuda {torch.version.cuda} {torch.cuda.get_device_name(0)} bf16 matmul {bool(torch.isfinite((x @ x).float()).all())}"
 print(msg, flush=True)
 PY
+}
+SRC=built
+if [ -x "$PREFIX/venv/bin/python" ] && [ -f "$PREFIX/.key" ] && [ "$(cat "$PREFIX/.key")" = "$KEY-$CU" ]; then
+  log "environment already at $PREFIX"; SRC=local
+elif [ -n "$VROOT" ] && [ -s "$VTAR" ]; then
+  if [ -s "$VTAR.sha256" ] && [ "$(sha_of "$VTAR")" != "$(cat "$VTAR.sha256")" ]; then
+    drop_vtar "sha256 mismatch"; build_env
+  else
+    rm -rf "$PREFIX"
+    if tar xf "$VTAR" -C / && [ -x "$PREFIX/venv/bin/python" ]; then
+      log "unpacked $TARNAME from the volume ($(du -sh "$PREFIX" | cut -f1))"; SRC=volume
+    else
+      drop_vtar "unpack failed"; build_env
+    fi
+  fi
+else
+  log "$TARNAME not on the volume"; build_env
+fi
+PY=$PREFIX/venv/bin/python
+
+# 3. imports (+ CUDA when there is a GPU). A fresh build is stored on the volume only after it passes them; an environment
+# from the volume (or a stale local one) that fails them is dropped and rebuilt once.
+if ! check_imports; then
+  if [ "$SRC" = built ]; then echo "[sam_env] import check failed"; exit 13; fi
+  [ "$SRC" = volume ] && drop_vtar "import check failed"
+  build_env; SRC=built
+  check_imports || { echo "[sam_env] import check failed"; exit 13; }
+fi
+[ "$SRC" = built ] && store_env
 
 # 4. weights
 wait "$W_PID"; wrc=$?

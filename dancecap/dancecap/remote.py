@@ -991,13 +991,15 @@ VOL_MOUNT = "/hmvol"   # not /workspace: the session's workspace stays on the po
 
 
 def with_volume(order: list[tuple[str, str]]) -> list[tuple[str, str]]:
-    """Each GPU type / CPU flavor first through the volume route, then its plain options, in the given order."""
+    """Each GPU type / CPU flavor first through the volume route, then its plain options, in the given order. An order
+    that names only VOL_CLOUD (cloud.runpod_provider's volume offers) stays volume-only: no plain fallback."""
     out, seen = [], set()
     for g, c in order:
         if g not in seen:
             seen.add(g)
             out.append((g, VOL_CLOUD))
-        out.append((g, c))
+        if c != VOL_CLOUD:
+            out.append((g, c))
     return out
 
 

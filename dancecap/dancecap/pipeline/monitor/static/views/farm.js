@@ -101,19 +101,38 @@ export default {
       queue: h("section", { class: "card fm-panel" }), budget: h("section", { class: "card fm-panel" }),
       volume: h("section", { class: "card fm-panel" }), world: h("section", { class: "card fm-panel" }),
       events: h("section", { class: "card fm-panel fm-wide" }),
+      intake: h("section", { class: "card fm-panel fm-wide intake-card", hidden: true, "aria-live": "polite" }),
     };
     replace(root, actEl, head, subhead, alertsEl, heroEl, mapCard, tip,
-      h("div", { class: "fm-grid" }, panels.jobs, panels.pods, panels.queue, panels.budget, panels.volume, panels.world, panels.events),
+      h("div", { class: "fm-grid" }, panels.intake, panels.jobs, panels.pods, panels.queue, panels.budget, panels.volume, panels.world, panels.events),
       h("p", { class: "muted small fm-foot" }, "Older tools (takes, camera types, new capture): ", h("a", { href: "#/legacy" }, "open"),
         " · the old job lists were archived to work/pipeline/archive/ and are not shown here."));
 
     // ---- the map
+    // on a touch screen there is no hover: a tap selects the second AND opens its tooltip as a sheet (.fm-tip-open);
+    // tapping the sheet, the same second again or anywhere else closes it
+    const touchMq = window.matchMedia ? window.matchMedia("(hover: none)") : { matches: false };
+    let lastTap = null;
+    canvas.addEventListener("pointerdown", (e) => { lastTap = e.pointerType === "mouse" ? null : { x: e.clientX, y: e.clientY }; });
+    const closeTip = () => { tip.classList.remove("fm-tip-open"); tip.hidden = true; };
+    tip.addEventListener("click", closeTip);
+    const onDocTap = (e) => { if (tip.classList.contains("fm-tip-open") && e.target !== canvas && !tip.contains(e.target)) closeTip(); };
+    document.addEventListener("click", onDocTap, true);
     const map = new Defrag(canvas, {
       onHover(i, x, y) {
+        if (tip.classList.contains("fm-tip-open")) return;   // a tapped tooltip stays until it is closed
         if (i < 0 || !S.data) { tip.hidden = true; return; }
         showTip(i, x, y);
       },
-      onSelect(i) { S.selected = i; showDetail(i); tip.hidden = true; },
+      onSelect(i) {
+        S.selected = i; showDetail(i);
+        const tap = lastTap || (touchMq.matches ? {} : null);
+        lastTap = null;
+        if (tap && i >= 0 && S.data) {
+          showTip(i, tap.x || 0, tap.y || 0);
+          tip.classList.add("fm-tip-open");
+        } else closeTip();
+      },
     });
 
     function cellText(c, d) {
@@ -668,6 +687,35 @@ export default {
     }
     // the strip polls only while its tab is visible; a tab shown again is brought up to date at once (onVis)
     const actTimer = setInterval(() => { if (document.visibilityState === "visible") pollAct(); }, 3000);
+
+    // ---- phone intake (dancecap.intake_server): batches uploading from the phone, read-only, hidden when there are none
+    const MB = (b) => (b == null ? "?" : (b / 1e6).toFixed(b >= 1e9 ? 0 : 1));
+    const INTAKE_PILL = { uploading: "info", complete: "neutral", submitted: "info", running: "info", done: "good", failed: "crit" };
+    let intakeFp = null;
+    async function pollIntake() {
+      if (S.destroyed) return;
+      let res;
+      try { res = await api.get("/api/intake/batches"); } catch (e) { return; }   // older server: keep the card hidden
+      const list = (res && res.batches || []).slice(0, 6);
+      const fp = fingerprint(list);
+      if (fp === intakeFp) return;
+      intakeFp = fp;
+      panels.intake.hidden = !list.length;
+      if (!list.length) { replace(panels.intake); return; }
+      card(panels.intake, "Phone intake", h("span", { class: "muted small" }, "python -m dancecap.intake_server"),
+        list.map((b) => {
+          const frac = b.bytes ? Math.min(1, (b.received || 0) / b.bytes) : 0;
+          return h("div", { class: "intake-row" },
+            h("div", { class: "row nowrap", style: { minWidth: "0" } },
+              pill(b.state || "?", INTAKE_PILL[b.state] || "neutral"),
+              h("strong", { class: "ellipsis", title: b.batch_id }, b.label || b.batch_id),
+              b.take ? h("a", { class: "small", href: `#/take/${encodeURIComponent(b.take)}` }, b.take) : null),
+            h("span", { class: "small num muted" }, `${MB(b.received)} / ${MB(b.bytes)} MB · ${b.files ?? "?"} file${b.files === 1 ? "" : "s"}`),
+            b.state === "uploading" ? h("div", { class: ["intake-bar", frac >= 1 ? "done" : ""] }, h("div", { style: { width: `${frac * 100}%` } })) : null);
+        }));
+    }
+    const intakeTimer = setInterval(() => { if (document.visibilityState === "visible") pollIntake(); }, 5000);
+    pollIntake();
     if (!route.dance) {   // the dance being analysed now wins over the one last viewed in this browser
       await pollAct();
       if (S.act && S.act.focus_dance) S.dance = S.act.focus_dance;
@@ -677,7 +725,7 @@ export default {
     schedule();
     return {
       route(r) { if (r.dance && r.dance !== S.dance) go(r.dance); },
-      destroy() { S.destroyed = true; clearTimeout(S.timer); clearInterval(actTimer); document.removeEventListener("visibilitychange", onVis); map.destroy(); tip.remove(); app.setFarmStatus && app.setFarmStatus(null); },
+      destroy() { S.destroyed = true; clearTimeout(S.timer); clearInterval(actTimer); clearInterval(intakeTimer); document.removeEventListener("click", onDocTap, true); document.removeEventListener("visibilitychange", onVis); map.destroy(); tip.remove(); app.setFarmStatus && app.setFarmStatus(null); },
       refresh() { /* the view polls /api/farm itself */ },
     };
   },

@@ -226,7 +226,7 @@ def test_cache_sh_dir_mode(tmp_path):
               f"hm_cache_get env/v.tar {tmp_path}/o2 && echo HIT2; cat {tmp_path}/o2")
     out = subprocess.run(["bash", "-c", script], capture_output=True, text=True).stdout.split()
     assert out == ["MISS1", "HAS", "HIT2", "venv"]
-    assert not (tmp_path / "vol" / "env" / "v.tar.part").exists()
+    assert not list((tmp_path / "vol" / "env").glob("v.tar.part*"))
 
 
 def test_runner_notebook_is_valid():
@@ -290,6 +290,9 @@ def test_runpod_feasible_means_pod_session_accepts(cfg, monkeypatch):
     with RunpodProvider(cfg, catalog=lambda: cat, cache_index={}).session(job, off):
         pass
     assert seen and seen[0][0] == pytest.approx(RP.worst_cost(0.22, off.minutes))
+    # every feasible offer's quoted worst case is computed from the same (rounded) minutes the session uses
+    for o in RunpodProvider(cfg, catalog=lambda: CATALOG, cache_index={}).offers(SAM31):
+        assert o.extra["worst_usd"] == round(RP.worst_cost(o.price_per_hr, o.minutes), 3)
 
 
 def test_runpod_session_records_volume_cache(tmp_path):
@@ -360,3 +363,94 @@ def test_colab_session_always_stops(cfg, tmp_path, monkeypatch):
         with prov.session(SAM31, offer):
             pass
     assert any(c[:2] == ["colab", "stop"] for c in calls)
+
+
+def test_colab_excluded_for_non_interruptible_jobs(cfg):
+    job = CloudJob("long", est_minutes=20, min_vram_gb=20, min_cc=8.0, interruptible_ok=False)
+    offs = CP.ColabProvider(cfg, sh=fake_sh(), cache_index={}, now=lambda: NOW, use_cached_status=False).offers(job)
+    assert offs and not any(o.feasible for o in offs) and all("reclaimed" in o.why for o in offs)
+    assert R.plan(job, cfg=cfg, providers=providers(cfg)).choice.provider == "runpod"
+
+
+def test_colab_negative_status_not_cached_long(cfg, tmp_path):
+    t = {"now": NOW}
+    sf = tmp_path / "st.json"
+    signed = {"rc": 1}
+
+    def sh(args, timeout=60, input=None):
+        if args[:2] == ["colab", "whoami"]:
+            return subprocess.CompletedProcess(args, signed["rc"], "", "")
+        return fake_sh()(args, timeout, input)
+    cfg["colab"]["transport"] = "cli"
+    mk = lambda: CP.ColabProvider(cfg, sh=sh, cache_index={}, now=lambda: t["now"], status_file=sf)  # noqa: E731
+    assert not mk().status()["available"]
+    signed["rc"] = 0          # the owner signs in
+    t["now"] += 30
+    assert not mk().status()["available"]          # within the short negative ttl
+    t["now"] += 60
+    assert mk().status()["available"]              # re-probed after status_neg_ttl_s
+    signed["rc"] = 1
+    t["now"] += 120
+    assert mk().status()["available"]              # a positive status is kept for status_ttl_s
+    assert not mk().status(refresh=True)["available"]
+
+
+def test_colab_stop_survives_interrupt_in_usage(cfg, tmp_path, monkeypatch):
+    monkeypatch.setattr(CP, "LEDGER", tmp_path / "ledger.json")
+    monkeypatch.setattr(CP, "RATES_FILE", tmp_path / "rates.json")
+    calls, base, n = [], fake_sh(remotes=""), {"usage": 0}
+
+    def sh(args, timeout=60, input=None):
+        calls.append(list(args))
+        if args[:2] == ["colab", "usage"]:
+            n["usage"] += 1
+            if n.get("armed") and any(c[:2] == ["colab", "new"] for c in calls):
+                raise KeyboardInterrupt   # any `colab usage` once the VM exists
+        return base(args, timeout, input)
+    prov = CP.ColabProvider(cfg, sh=sh, cache_index={}, now=lambda: NOW, use_cached_status=False)
+    offer = next(o for o in prov.offers(SAM31) if o.gpu == "L4")
+    n["armed"] = True
+    with pytest.raises(KeyboardInterrupt):
+        with prov.session(SAM31, offer):
+            pass
+    assert any(c[:2] == ["colab", "stop"] for c in calls)
+    # in the cleanup, stop comes before any other colab call
+    new_i = next(i for i, c in enumerate(calls) if c[:2] == ["colab", "new"])
+    after = [c[:2] for c in calls[new_i + 1:] if c[0] == "colab" and c[1] != "ssh"]
+    stop_i = after.index(["colab", "stop"])
+    calls.clear()
+    n["armed"] = False
+    with prov.session(SAM31, offer) as sess:
+        sess.run("true")
+    tail = [c[:2] for c in calls[next(i for i, c in enumerate(calls) if c[:2] == ["colab", "ssh"]) + 1:]]
+    assert tail[0] == ["colab", "stop"] and stop_i >= 0
+
+
+def test_runpod_volume_offer_launches_volume_only(cfg, monkeypatch):
+    import contextlib
+
+    from dancecap import remote
+    seen = {}
+
+    @contextlib.contextmanager
+    def fake_session(name, max_minutes, gpus, clouds, max_cost, start_timeout_min=6, volume=None, **_):
+        seen.update(clouds=clouds, volume=volume)
+        yield types.SimpleNamespace(volume=None, output=lambda *a, **k: "")
+    monkeypatch.setattr(remote, "pod_session", fake_session)
+    prov = RunpodProvider(cfg, catalog=lambda: CATALOG, cache_index={})
+    off = next(o for o in prov.offers(SAM31) if o.extra["volume"])
+    with prov.session(SAM31, off):
+        pass
+    assert seen["clouds"] == [remote.VOL_CLOUD] and seen["volume"]["dc"] == "EU-RO-1"
+    assert remote.with_volume(remote.option_order([off.gpu], [remote.VOL_CLOUD])[0]) == [(off.gpu, remote.VOL_CLOUD)]
+
+
+def test_colab_ssh_identity(tmp_path, monkeypatch):
+    from dancecap.cloud import colab_provider as cp
+    monkeypatch.setattr(cp.Path, "home", lambda: tmp_path)
+    assert cp.ssh_identity({}) is None
+    (tmp_path / ".ssh").mkdir()
+    for n in ("runpod_dancecap", "runpod_dancecap.pub"):
+        (tmp_path / ".ssh" / n).write_text("k")
+    assert cp.ssh_identity({}) == str(tmp_path / ".ssh" / "runpod_dancecap")
+    assert cp.ssh_identity({"colab": {"ssh_identity": "/x/key"}}) == "/x/key"

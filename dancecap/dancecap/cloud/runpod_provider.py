@@ -99,7 +99,9 @@ class RunpodProvider:
             for loc, price, stock, on_vol in opts:
                 hot = on_vol and warm
                 setup = job.setup_min_warm if hot else job.setup_min_cold
-                minutes = rp["boot_min"] + setup + compute + (0.0 if on_vol and NAME in job.inputs_on else xfer)
+                # rounded here, as the Offer stores it: session() sizes pod_session from offer.minutes, so the worst case
+                # tested below must come from the same number (an unrounded one could pass here and fail at create)
+                minutes = round(rp["boot_min"] + setup + compute + (0.0 if on_vol and NAME in job.inputs_on else xfer), 1)
                 cost = price * minutes / 60.0
                 why = list(bad)
                 if not stock:
@@ -107,7 +109,7 @@ class RunpodProvider:
                 worst = worst_cost(price, minutes)
                 if job.max_cost is not None and worst > job.max_cost:   # = the test pod_session applies at create
                     why.append(f"worst case ${worst:.2f} (est ${cost:.2f}) over max_cost ${job.max_cost:.2f}")
-                out.append(Offer(NAME, loc, gpu, price, round(minutes, 1), round(cost, 3), feasible=not why,
+                out.append(Offer(NAME, loc, gpu, price, minutes, round(cost, 3), feasible=not why,
                                  why="; ".join(why) or ("volume cache warm" if hot else
                                                         "volume, cache cold (fills it)" if on_vol else
                                                         "fresh disk (nothing cached)" if job.cache_keys else "fresh disk"),
@@ -121,13 +123,18 @@ class RunpodProvider:
         ProviderUnavailable when no pod could be created, so the router can try the next offer."""
         from .. import remote
         vol = load_volume(self.cfg) if offer.extra.get("volume") else None
+        if offer.extra.get("volume") and not vol:
+            raise ProviderUnavailable("runpod volume offer but farm_volume.json is gone")
         max_minutes = session_minutes(offer.minutes)
         max_cost = job.max_cost if job.max_cost is not None else \
             round(worst_cost(offer.price_per_hr, offer.minutes) + 0.5, 2)
         with contextlib.ExitStack() as stack:
             try:
+                # a volume offer launches ONLY through the volume route (its data center, volume mounted), as quoted:
+                # clouds=[VOL_CLOUD] keeps pod_session from falling back to a plain SECURE pod in any data center
+                clouds = [remote.VOL_CLOUD] if vol else [offer.extra["cloud"]]
                 pod = stack.enter_context(remote.pod_session(
-                    f"cloud-{job.name}", max_minutes=max_minutes, gpus=[offer.gpu], clouds=[offer.extra["cloud"]],
+                    f"cloud-{job.name}", max_minutes=max_minutes, gpus=[offer.gpu], clouds=clouds,
                     max_cost=max_cost, start_timeout_min=START_TIMEOUT_MIN,
                     volume={k: vol[k] for k in ("id", "dc", "mount")} if vol else None))
             except Exception as e:  # noqa: BLE001 - creation failed: nothing ran, the next offer may work

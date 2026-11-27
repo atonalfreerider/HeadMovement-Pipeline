@@ -10,7 +10,8 @@ Arms (same labels, same re-anchor candidates, same steps 4-5):
            dancers.run_camera(reuse_sam=True): identity repair, overlap resolution, stray blobs - the production steps 4-5
     sam31  the same with the SAM 3.1 backend (dancers_sam31.propagate)
 Both re-runs on ONE pod on the hm-farm volume (venv + checkpoints + frames cached there: sam_pod / remote/sam_env), the two
-backends as two processes sharing the GPU (s/frame is measured under that sharing, for both).
+backends as two processes sharing the GPU (s/frame is measured under that sharing, for both: not a like-for-like speed
+comparison; the sheet reports the solo tail - phones one backend ran after the other had finished - separately).
 
 Reference: each dancer's VISIBLE silhouette from the eight-phone fit (work/<take>/smplx), z-buffered over both bodies -
 e5_masks.render_reference generalised to every phone (its camera / clock loading per phone here; e5_masks is only imported).
@@ -692,6 +693,42 @@ def _f(v, nd=3):
     return "-" if v is None else (f"{v:.{nd}f}" if isinstance(v, float) else str(v))
 
 
+def solo_speed(pod_dir: Path, backends=("sam21", "sam31")) -> dict:
+    """Per backend, the phones that ran while the OTHER backend's process was already done (the solo tail of the shared
+    pod), from pod/<backend>.log lines "[parity HH:MM:SS] <backend> <cam>: {json with seconds, frames, wall_s}" ->
+    {backend: {"cams": [...], "s_per_frame": pooled seconds / frames or None}}. The only like-for-like timing the run has:
+    everything else ran with both backends on the one GPU."""
+    import re
+    spans: dict = {}
+    pat = re.compile(r"^\[parity (\d\d):(\d\d):(\d\d)\] (\w+) (\w+): (\{.*\})\s*$")
+    for b in backends:
+        f = Path(pod_dir) / f"{b}.log"
+        rows = []
+        for ln in (f.read_text(errors="replace").splitlines() if f.exists() else []):
+            m = pat.match(ln)
+            if not m or m.group(4) != b:
+                continue
+            try:
+                d = json.loads(m.group(6))
+            except ValueError:
+                continue
+            end = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + int(m.group(3))
+            rows.append((m.group(5), end - float(d.get("wall_s") or d.get("seconds") or 0), end, d))
+        spans[b] = rows
+    t0 = min((r[1] for rows in spans.values() for r in rows), default=0)
+    out = {}
+    for b in backends:
+        # clock wrap past midnight (the log has no date): times before the run's start are the next day
+        fix = lambda t: t + 86400 if t < t0 - 3600 else t  # noqa: E731
+        others = [r for o in backends if o != b for r in spans.get(o, [])]
+        other_end = max((fix(r[2]) for r in others), default=None)
+        solo = [r for r in spans.get(b, []) if other_end is not None and fix(r[1]) >= other_end]
+        fr = sum(int(r[3].get("frames") or 0) for r in solo)
+        out[b] = {"cams": [r[0] for r in solo],
+                  "s_per_frame": round(sum(float(r[3].get("seconds") or 0) for r in solo) / fr, 4) if fr else None}
+    return out
+
+
 def cmd_sheet(args) -> Path:
     take = args.take
     sc = json.loads((pdir(take) / "score.json").read_text())
@@ -707,7 +744,14 @@ def cmd_sheet(args) -> Path:
         L += [f"Pod: {p.get('gpu')} ${p.get('cost_per_hr')}/h, volume {'yes' if p.get('volume') else 'no'}; setup "
               f"{res.get('setup_min')} min (env {res.get('env_key')}), frames from {res.get('frames_from')} in {res.get('frames_min')} "
               f"min, backend processes {runs} (in parallel), pod wall {res.get('wall_min')} min. Both backends ran at the same "
-              "time on the one GPU: s/frame is under that sharing.", ""]
+              "time on the one GPU, so the s/frame columns below are NOT a like-for-like speed comparison (each backend's "
+              "number depends on how much of its run overlapped the other's).", ""]
+        solo = solo_speed(pdir(take) / "pod")
+        parts = [f"{b} phones {', '.join(v['cams'])}: {v['s_per_frame']:.3f} s/frame" if v["s_per_frame"] else
+                 f"{b}: none (it never ran alone)" for b, v in solo.items()]
+        L += ["Solo tail (phones a backend ran after the other process had finished = the only unshared timing): "
+              + "; ".join(parts) + ". No speed verdict is drawn "
+              "from this run.", ""]
     for b, v in sc["pod"].items():
         if v.get("gpu"):
             L.append(f"- {b}: {v['gpu']}, torch {v['torch']}, overrides {v['overrides']}"
@@ -721,7 +765,7 @@ def cmd_sheet(args) -> Path:
     L += ["", f"**SAM 3.1 parity verdict: {'PASS' if v['pass'] else ('FAIL' if v['pass'] is False else 'n/a')}**"
           + (" - " + "; ".join(v["why"]) if v["why"] else " (pooled median IoU within "
              f"{sc['params']['iou_tol']} of both SAM 2.1 arms, no more swaps + drops)"), "",
-          "| phone | arm | median IoU (visible) | swaps | drops | fail frames | re-anchors | SAM s/frame | agreement w/ prod (lead / follow) |",
+          "| phone | arm | median IoU (visible) | swaps | drops | fail frames | re-anchors | SAM s/frame (shared GPU) | agreement w/ prod (lead / follow) |",
           "|---|---|---|---|---|---|---|---|---|"]
     for cam, oc in sc["cams"].items():
         for arm, s in oc["arms"].items():
@@ -730,7 +774,7 @@ def cmd_sheet(args) -> Path:
             L.append(f"| {cam} | {arm} | {_f(s['median_iou_visible'])} | {s['swaps']} | {s['drops']} | {s['fail_frames']} | "
                      f"{s['reanchors']} | {_f(s.get('sam_s_per_frame'))} | {ags} |")
     L += ["", "Pooled over the eight phones:", "",
-          "| arm | median IoU (visible) | visible dancer-frames | swaps | drops | swaps+drops | fail frames | re-anchors | SAM s/frame |",
+          "| arm | median IoU (visible) | visible dancer-frames | swaps | drops | swaps+drops | fail frames | re-anchors | SAM s/frame (shared GPU) |",
           "|---|---|---|---|---|---|---|---|---|"]
     for arm, s in sc["pooled"].items():
         L.append(f"| {ARM_LABEL[arm]} | {_f(s['median_iou_visible'])} | {s['visible_dancer_frames']} | {s['swaps']} | {s['drops']} | "
