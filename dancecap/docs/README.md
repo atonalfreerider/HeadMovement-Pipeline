@@ -42,6 +42,7 @@ sit one level up in [`../CONTRACTS.md`](../CONTRACTS.md).
 | [AVATAR_KINEMATICS_PHYSICS_RESEARCH_2026-11.md](AVATAR_KINEMATICS_PHYSICS_RESEARCH_2026-11.md) | Game engine avatars, well-governed kinematics & two-dancer contact physics (2026-11-27): Unity 6, NVIDIA Newton/ProtoMotions3/SOMA, Meta PyMomentum/MHR, MuJoCo+Mink, AssistMimic, K1–K5 Colab-first plan. |
 | [HMR_BENCHMARK.md](HMR_BENCHMARK.md) | Living Human Motion Reconstruction benchmark protocol, historical scoreboard of all tested alternates, latest GitHub/Hugging Face substitutes & avatar kinematics/physics registry, and local CPU/NumPy benchmark (`../benchmarks/bench_pipeline.py`). |
 | [CLOUD_ROUTING.md](CLOUD_ROUTING.md) | Cloud compute router (`dancecap/cloud/`): Google AI Pro (Colab) primary with persistent Drive cache, RunPod secondary fallback. |
+| [FAILURE_PROOF_PIPELINE.md](FAILURE_PROOF_PIPELINE.md) | Failure-proof deterministic zero-agent governor (`pipeline/governor.py`) & 4-tier audio fingerprint sync (`pipeline/audio_sync.py`) for Phone -> Cloud -> Quest 3 delivery. |
 
 ## Other documentation in the repository
 
