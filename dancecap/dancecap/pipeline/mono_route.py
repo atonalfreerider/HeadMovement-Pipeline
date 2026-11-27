@@ -655,7 +655,7 @@ def chunk_jobs(ctx: Ctx, c: dict, inputs: dict, pin: Path) -> list[Path]:
                      {"name": "fit", "timeout_min": fit_min, "cmd": f"python -m dancecap mamma fit {ct} --tag c1"},
                      {"name": "select", "timeout_min": 5, "cmd": f"python -m dancecap mamma select {ct} --no-qa"},
                      {"name": "refine", "timeout_min": 15,
-                      "cmd": f"python -m dancecap.pose_refine {ct} --src smplx --dst smplx_rf2_noslip {refine_args(None)}"}],
+                      "cmd": f"python -m dancecap.kinematics_k2 {ct} --src smplx --dst smplx_rf2_noslip --device cuda"}],
         "outputs": [f"{ctx.ws(cw)}/build.json", f"{ctx.ws(cw)}/mamma/prepare.json", f"{ctx.ws(cw)}/mamma/ma3d_config.yaml",
                     f"{ctx.ws(cw)}/mamma/ma3d_config_3db.yaml", f"{ctx.ws(cw)}/mamma/fits/", f"{ctx.ws(cw)}/mamma/logs/",
                     f"{ctx.ws(cw)}/mamma/select.json", f"{ctx.ws(cw)}/mamma/report.json", f"{ctx.ws(cw)}/mamma/ma_2d/",

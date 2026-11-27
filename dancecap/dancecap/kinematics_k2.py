@@ -31,7 +31,6 @@ import numpy as np
 from scipy.ndimage import median_filter
 from scipy.spatial.transform import Rotation as Rot
 
-from . import kinematics_ik as k1
 from . import physics_body as pb
 from . import pose_refine as pr
 from .common import runs_of
@@ -44,6 +43,19 @@ LEGJ = [1, 2, 4, 5, 7, 8]
 ARMJ = [13, 14, 16, 17, 18, 19, 20, 21]
 ANCHOR_FEET = [7, 8, 10, 11]
 KNEE_LOCAL_IDX = (2, 3)  # positions of joints 4, 5 inside LEGJ
+
+# Pure-NumPy partner hold pairs (zero dependency on mujoco/mink so K2 runs inside every cloud GPU venv)
+PARTNER_HOLD_SPECS = (
+    ("lead", "l_palm", "follow", "r_palm", "hand_hand"),
+    ("lead", "r_palm", "follow", "l_palm", "hand_hand"),
+    ("lead", "r_palm", "follow", "l_scapula", "hand_body"),
+    ("lead", "r_palm", "follow", "upper_back", "hand_body"),
+    ("lead", "r_palm", "follow", "mid_back", "hand_body"),
+    ("lead", "r_palm", "follow", "l_shoulder_top", "hand_body"),
+    ("follow", "l_palm", "lead", "r_shoulder_top", "hand_body"),
+    ("follow", "l_palm", "lead", "r_scapula", "hand_body"),
+    ("follow", "l_palm", "lead", "upper_back", "hand_body"),
+)
 
 
 @dataclass
@@ -243,6 +255,89 @@ def load_take_cameras(work: Path, tz: np.ndarray) -> tuple[list[str], list[dict]
 
 # ------------------------------------------------------------------------------------------------ fitted capsules & sites
 
+def _fit_limb_capsule(body: pb.BodyModel, j_a: int, j_b: int, frac_a: float, frac_b: float,
+                      dom_joints: tuple[int, ...], default_r: float = 0.040,
+                      pct: float = 38.0) -> tuple[np.ndarray, np.ndarray, float]:
+    """Fit a conservative capsule in parent-joint `j_a`'s local rest frame along segment lerp(j_a, j_b)."""
+    ja, jb = body.j_rest[j_a], body.j_rest[j_b]
+    pa = ja + frac_a * (jb - ja)
+    pb_ = ja + frac_b * (jb - ja)
+    dom = body.weights.argmax(1)
+    pts = body.v_rest[np.isin(dom, dom_joints)]
+    if len(pts) < 10:
+        r = default_r
+    else:
+        ab = pb_ - pa
+        l2 = float(ab @ ab)
+        t = np.clip(((pts - pa) @ ab) / max(l2, 1e-12), 0.0, 1.0)
+        proj = pa + t[:, None] * ab
+        d = np.linalg.norm(pts - proj, axis=1)
+        r = float(np.clip(np.percentile(d, pct), 0.016, 0.12))
+    return pa - ja, pb_ - ja, r
+
+
+def _fit_torso_capsule(body: pb.BodyModel, j: int, dom_joints: tuple[int, ...]) -> tuple[np.ndarray, np.ndarray, float]:
+    """Conservative horizontal lateral capsule spanning the torso/head slice in joint `j`'s local rest frame."""
+    jc = body.j_rest[j]
+    dom = body.weights.argmax(1)
+    pts = body.v_rest[np.isin(dom, dom_joints)]
+    if len(pts) < 15:
+        return np.array([-0.05, 0.0, 0.0]), np.array([0.05, 0.0, 0.0]), 0.08
+    loc = pts - jc
+    y_mid = float(np.median(loc[:, 1]))
+    z_mid = float(np.median(loc[:, 2]))
+    z_half = float(np.percentile(np.abs(loc[:, 2] - z_mid), 70))
+    x_span = float(np.percentile(np.abs(loc[:, 0]), 78))
+    r = float(np.clip(z_half, 0.050, 0.125))
+    hx = max(0.01, x_span - r * 0.85)
+    return np.array([-hx, y_mid, z_mid]), np.array([hx, y_mid, z_mid]), r
+
+
+def _fit_hand_capsule(body: pb.BodyModel, side: str) -> tuple[np.ndarray, np.ndarray, float, np.ndarray]:
+    """Palm capsule + palm center site in wrist local rest frame."""
+    wj = 20 if side == "left" else 21
+    f_joints = tuple(range(25, 40)) if side == "left" else tuple(range(40, 55))
+    dom = body.weights.argmax(1)
+    pts = body.v_rest[np.isin(dom, (wj,) + f_joints)]
+    jw = body.j_rest[wj]
+    if len(pts) < 10:
+        dx = 0.08 if side == "left" else -0.08
+        return np.array([dx * 0.15, 0.0, 0.0]), np.array([dx, 0.0, 0.0]), 0.024, np.array([dx * 0.6, -0.015, 0.0])
+    loc = pts - jw
+    sign = 1.0 if side == "left" else -1.0
+    xs = loc[:, 0] * sign
+    x0 = float(np.percentile(xs, 18)) * sign
+    x1 = float(np.percentile(xs, 72)) * sign
+    ym = float(np.median(loc[:, 1]))
+    zm = float(np.median(loc[:, 2]))
+    r = float(np.clip(np.percentile(np.abs(loc[:, 1] - ym), 65), 0.015, 0.032))
+    palm_site = np.array([0.55 * (x0 + x1), ym - r * 0.8, zm])
+    return np.array([x0, ym, zm]), np.array([x1, ym, zm]), r, palm_site
+
+
+def _surface_site_on_joint(body: pb.BodyModel, j: int, dom_joints: tuple[int, ...],
+                           direction: np.ndarray, x_sign: float = 0.0) -> np.ndarray:
+    """Find a surface anchor point in joint `j`'s local rest frame in a target direction."""
+    jc = body.j_rest[j]
+    dom = body.weights.argmax(1)
+    pts = body.v_rest[np.isin(dom, dom_joints)]
+    if len(pts) < 10:
+        return direction * 0.10
+    loc = pts - jc
+    if x_sign > 0:
+        sel = loc[:, 0] >= 0.02
+        if sel.sum() >= 10:
+            loc = loc[sel]
+    elif x_sign < 0:
+        sel = loc[:, 0] <= -0.02
+        if sel.sum() >= 10:
+            loc = loc[sel]
+    d = direction / max(float(np.linalg.norm(direction)), 1e-9)
+    proj = loc @ d
+    top = loc[proj >= np.percentile(proj, 92)]
+    return top.mean(0)
+
+
 def _build_body_capsules_and_sites(body: pb.BodyModel) -> tuple[dict[str, list[dict]], dict[str, tuple[int, np.ndarray]]]:
     """Fit exact shaped SMPL-X capsule segments and partner contact sites in joint-local rest frames."""
     groups: dict[str, list[dict]] = {}
@@ -254,33 +349,33 @@ def _build_body_capsules_and_sites(body: pb.BodyModel) -> tuple[dict[str, list[d
         })
 
     for j in (0, 3, 6, 9):
-        a, b, r = k1._fit_torso_capsule(body, j, (j,))
+        a, b, r = _fit_torso_capsule(body, j, (j,))
         add_cap("torso", j, a, b, r)
     # Head
-    a, b, r = k1._fit_torso_capsule(body, 15, (15, 22, 23, 24))
+    a, b, r = _fit_torso_capsule(body, 15, (15, 22, 23, 24))
     add_cap("head", 15, a, b, r)
     # Upper arms
     for j, ej, side in ((16, 18, "l"), (17, 19, "r")):
-        a, b, r = k1._fit_limb_capsule(body, j, ej, 0.14, 0.90, (j,), 0.042)
+        a, b, r = _fit_limb_capsule(body, j, ej, 0.14, 0.90, (j,), 0.042)
         add_cap(f"upper_arm_{side}", j, a, b, r)
-        top = k1._surface_site_on_joint(body, j, (j, 13 if j == 16 else 14), np.array([0.0, 1.0, 0.0]))
+        top = _surface_site_on_joint(body, j, (j, 13 if j == 16 else 14), np.array([0.0, 1.0, 0.0]))
         sites[f"{side}_shoulder_top"] = (j, top)
     # Forearms
     for j, wj, side in ((18, 20, "l"), (19, 21, "r")):
-        a, b, r = k1._fit_limb_capsule(body, j, wj, 0.10, 0.90, (j,), 0.032)
+        a, b, r = _fit_limb_capsule(body, j, wj, 0.10, 0.90, (j,), 0.032)
         add_cap(f"forearm_{side}", j, a, b, r)
     # Hands + palms
     for j, side, full_s in ((20, "l", "left"), (21, "r", "right")):
-        a, b, r, palm = k1._fit_hand_capsule(body, full_s)
+        a, b, r, palm = _fit_hand_capsule(body, full_s)
         add_cap(f"hand_{side}", j, a, b, r)
         sites[f"{side}_palm"] = (j, palm)
 
     # Back / chest / scapula surface sites
-    sites["upper_back"] = (9, k1._surface_site_on_joint(body, 9, (9, 6), np.array([0.0, 0.0, -1.0])))
-    sites["l_scapula"] = (9, k1._surface_site_on_joint(body, 9, (9, 13), np.array([0.4, 0.2, -1.0]), x_sign=1.0))
-    sites["r_scapula"] = (9, k1._surface_site_on_joint(body, 9, (9, 14), np.array([-0.4, 0.2, -1.0]), x_sign=-1.0))
-    sites["chest"] = (9, k1._surface_site_on_joint(body, 9, (9, 6), np.array([0.0, 0.0, 1.0])))
-    sites["mid_back"] = (6, k1._surface_site_on_joint(body, 6, (6, 3), np.array([0.0, 0.0, -1.0])))
+    sites["upper_back"] = (9, _surface_site_on_joint(body, 9, (9, 6), np.array([0.0, 0.0, -1.0])))
+    sites["l_scapula"] = (9, _surface_site_on_joint(body, 9, (9, 13), np.array([0.4, 0.2, -1.0]), x_sign=1.0))
+    sites["r_scapula"] = (9, _surface_site_on_joint(body, 9, (9, 14), np.array([-0.4, 0.2, -1.0]), x_sign=-1.0))
+    sites["chest"] = (9, _surface_site_on_joint(body, 9, (9, 6), np.array([0.0, 0.0, 1.0])))
+    sites["mid_back"] = (6, _surface_site_on_joint(body, 6, (6, 3), np.array([0.0, 0.0, -1.0])))
 
     return groups, sites
 
@@ -305,7 +400,7 @@ def _detect_partner_holds(sm: dict[str, dict], bodies: dict[str, pb.BodyModel],
 
     hand_best_dist: dict[tuple[str, str], np.ndarray] = {}
     raw_holds: list[dict] = []
-    for (cr, ck, pr_, pk, kind) in k1.PARTNER_HOLD_SPECS:
+    for (cr, ck, pr_, pk, kind) in PARTNER_HOLD_SPECS:
         c_key, r_key = (cr, ck), (pr_, pk)
         diff = spos[c_key] - spos[r_key]
         dist = np.linalg.norm(diff, axis=1)
@@ -879,6 +974,25 @@ def run_take(take: str, src: str = "smplx", dst: str = "smplx_k2",
         }))
         np.savez_compressed(dst_dir / f"{r}.npz", **out_sm[r])
     (dst_dir / "kinematics_k2.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    # Write lightweight pose_refine.json compatibility summary so legacy pipeline readers work seamlessly
+    pr_compat = {
+        r: {
+            "source": f"work/{take}/{src}/{r}.npz",
+            "mode": "k2_joint",
+            "tool": "dancecap.kinematics_k2",
+            "filter": report["filter"][r],
+            "refine": {
+                "iters": report["config"]["iters"],
+                "n_cams": report["n_cams"],
+                "mono_profile": report["mono_profile"],
+                "device": report["device"],
+                "data_term_before_after": report["data_term_before_after"][r],
+                "capsule_clearance": report["capsule_clearance"],
+            },
+        }
+        for r in ROLES
+    }
+    (dst_dir / "pose_refine.json").write_text(json.dumps(pr_compat, indent=1), encoding="utf-8")
     return dst_dir, report
 
 
@@ -890,10 +1004,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--dst", default="smplx_k2")
     ap.add_argument("--device", default="cuda")
     ap.add_argument("--iters", type=int, default=320)
+    ap.add_argument("--root-hz", type=float, default=5.0)
+    ap.add_argument("--rot-hz", type=float, default=8.0)
     ap.add_argument("--no-prefilter", action="store_true")
     ap.add_argument("--no-partner", action="store_true")
     ap.add_argument("--no-collisions", action="store_true")
     ap.add_argument("--no-quality", action="store_true")
+    ap.add_argument("--no-fallback", action="store_true",
+                    help="fail immediately instead of falling back to pose_refine on unexpected K2 errors")
     ap.add_argument("--w-contact", type=float, default=None)
     ap.add_argument("--w-feet", type=float, default=None)
     ap.add_argument("--w-coll", type=float, default=6.0)
@@ -902,6 +1020,8 @@ def main(argv: list[str] | None = None) -> int:
     cfg = K2Config(
         iters=a.iters,
         prefilter=not a.no_prefilter,
+        root_hz=a.root_hz,
+        rot_hz=a.rot_hz,
         enable_partner_contacts=not a.no_partner,
         enable_collisions=not a.no_collisions,
         requality=not a.no_quality,
@@ -914,11 +1034,17 @@ def main(argv: list[str] | None = None) -> int:
         cfg.w_feet = a.w_feet
         cfg.mono_w_feet = a.w_feet
 
-    dst_dir, rep = run_take(a.take, a.src, a.dst, cfg=cfg, device=a.device)
-    print(f"[kinematics_k2] wrote {dst_dir} ({rep['frames']}f, {rep['n_cams']} cams, "
-          f"{rep['elapsed_s']} s, coll pen frames {rep['capsule_clearance']['pre_pen_frames']} -> "
-          f"{rep['capsule_clearance']['post_pen_frames']}, min {rep['capsule_clearance']['pre_min_mm']} -> "
-          f"{rep['capsule_clearance']['post_min_mm']} mm)")
+    try:
+        dst_dir, rep = run_take(a.take, a.src, a.dst, cfg=cfg, device=a.device)
+        print(f"[kinematics_k2] wrote {dst_dir} ({rep['frames']}f, {rep['n_cams']} cams, "
+              f"{rep['elapsed_s']} s, coll pen frames {rep['capsule_clearance']['pre_pen_frames']} -> "
+              f"{rep['capsule_clearance']['post_pen_frames']}, min {rep['capsule_clearance']['pre_min_mm']} -> "
+              f"{rep['capsule_clearance']['post_min_mm']} mm)")
+    except Exception as exc:  # noqa: BLE001
+        if a.no_fallback:
+            raise
+        print(f"[kinematics_k2] WARNING: K2 failed ({exc}); falling back deterministically to pose_refine", flush=True)
+        pr.run(a.take, src=a.src, dst=a.dst, mode="refine", device=a.device, quality=not a.no_quality)
     return 0
 
 

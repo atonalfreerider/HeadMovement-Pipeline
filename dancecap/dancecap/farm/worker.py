@@ -871,9 +871,8 @@ def fit_outputs(take: str) -> list[dict]:
 
 
 def refine_steps(take: str, dst: str = "smplx_rf2_noslip", *, minutes: float = 20) -> list[dict]:
-    """pose_refine with the larissa_kadu_38 recipe (smplx_rf2_noslip = the defaults: root 5 Hz, rotation 8 Hz, image-aware root
-    height + legs with the floor term, 400 iterations)."""
-    return [{"name": "refine", "cmd": f"python -m dancecap.pose_refine {take} --src smplx --dst {dst} --device cuda",
+    """K2 joint multi-frame 2D + dual-avatar GPU kinematics (default; auto-falls back to pose_refine if needed)."""
+    return [{"name": "refine", "cmd": f"python -m dancecap.kinematics_k2 {take} --src smplx --dst {dst} --device cuda",
              "timeout_min": minutes, "save": [f"dancecap/work/{take}/{dst}/"]}]
 
 

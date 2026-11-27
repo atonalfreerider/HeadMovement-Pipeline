@@ -19,7 +19,7 @@ import time
 
 REQUIRED = [
     # front / fit / refine
-    "dancecap.mamma_dyn", "dancecap.mamma_chunks", "dancecap.mamma_seams", "dancecap.pose_refine", "dancecap.pose_quality",
+    "dancecap.mamma_dyn", "dancecap.mamma_chunks", "dancecap.mamma_seams", "dancecap.pose_refine", "dancecap.kinematics_k2", "dancecap.pose_quality",
     "dancecap.front_pod", "dancecap.front_full", "dancecap.cameras.pipeline", "dancecap.sync", "dancecap.dancers",
     # analysis
     "dancecap.timing", "dancecap.physics", "dancecap.physics_body", "dancecap.physics_spline", "dancecap.counterbalance",

@@ -84,3 +84,15 @@ def test_k2_smoke_resolves_floor_sink_and_arm_penetration():
     assert dy_lead > 0.012
     # Arm penetration frames must not worsen
     assert rep["capsule_clearance"]["post_pen_frames"] <= rep["capsule_clearance"]["pre_pen_frames"]
+
+
+def test_k2_is_default_refinement_engine_across_pipeline():
+    from dancecap.farm import ca_profile as cap
+    from dancecap.farm import worker
+    from dancecap.pipeline import governor
+
+    assert worker.refine_steps("demo")[0]["cmd"].startswith("python -m dancecap.kinematics_k2 demo --src smplx --dst smplx_rf2_noslip")
+    assert cap.LL.refine_engine == "k2"
+    assert "kinematics_k2" in governor.DEFAULT_POLICIES
+    assert governor.DEFAULT_POLICIES["kinematics_k2"].fallback_step == "pose_refine"
+

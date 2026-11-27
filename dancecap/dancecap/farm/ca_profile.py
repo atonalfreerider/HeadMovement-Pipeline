@@ -140,6 +140,7 @@ class TwoView:
     #                       and state.json keep the superseded set apart (final_id names the generation's own stitch job)
     cam_masks: tuple = ()  # ((cam, t0, t1, why), ...): master seconds a camera is left out of every fit window that meets them (a `mask` step after
     #                        `front`, recap_front.step_mask) and of the seam evidence - stretches where a fit diverged on that camera's evidence
+    refine_engine: str = "k2"  # "k2" (default: dancecap.kinematics_k2) | "pose_refine" (legacy historical profile)
 
     @property
     def chunk_prefix(self) -> str:
@@ -242,7 +243,7 @@ class TwoView:
 
 CA = TwoView(profile=PROFILE, dance=DANCE, capture=CAPTURE, id_prefix=ID_PREFIX, shape_id=SHAPE_ID, final_id=FINAL_ID, owner=None, cams=CAMS, alignment=ALIGNMENT,
              alignment_arc="prototype/larissa_kadu/alignment_carlos_aline.json", sync_fixed=SYNC_FIXED, fit_s_per_frame=FIT_S_PER_FRAME_2CAM, extra_env={},
-             shape_t=(14.9, 197.0), apart_cam="01", force_cams=False, monocular_until_s=14.82)
+             shape_t=(14.9, 197.0), apart_cam="01", force_cams=False, monocular_until_s=14.82, refine_engine="pose_refine")
 
 # lucas_luiza (LL2V, runbook step 12): 01 = the Steadicam (Video-44260.mp4), 02 = the tripod original = the reference clock. The fit rate is carlos's measured two-camera
 # rate (1.65 s/frame for the 900-frame shape, ~1.9 s/frame for a 1548-frame chunk; FARM.md); HM_TEACHER_EVIDENCE=1 because the demo's colour rule is another couple's.
@@ -488,7 +489,10 @@ def chunk_steps(chunk: C.Chunk, est: dict, refine_args: str, *, shape: bool, ref
                                  save=[f"{w}/scale_check.json", f"{w}/scale_check.log"]))
             stage["scale_check"] = "fit"
     else:
-        steps += [C._step("refine", C.fmt("python -m dancecap.pose_refine {take} --src smplx --dst {d} {a}", d=refined_dir, a=refine_args, **ctx),
+        refine_cmd = (C.fmt("python -m dancecap.pose_refine {take} --src smplx --dst {d} {a}", d=refined_dir, a=refine_args, **ctx)
+                      if P.refine_engine == "pose_refine"
+                      else C.fmt("python -m dancecap.kinematics_k2 {take} --src smplx --dst {d} --device cuda", d=refined_dir, **ctx))
+        steps += [C._step("refine", refine_cmd,
                           max(10, math.ceil(2 * est["refine_min"] + 5)), save=[f"{w}/{refined_dir}/"]),
                   C._step("quality", C.fmt("python -m dancecap.pose_quality {take} --smplx-dir {d} --tag rf2_noslip", d=refined_dir, **ctx), 20, optional=True)]
         for dst, extra in P.refine_variants:

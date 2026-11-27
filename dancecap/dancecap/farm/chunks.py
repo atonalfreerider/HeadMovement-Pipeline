@@ -657,7 +657,7 @@ STEP_TEMPLATES: dict[str, list[dict]] = {
               save=[f"{W_}/smplx/", f"{W_}/mamma/fits/", f"{W_}/mamma/select.json", f"{W_}/mamma/report.json"]),
     ],
     "refined": [
-        _step("refine", "python -m dancecap.pose_refine {take} --src smplx --dst {refined_dir} {refine_args}", "{refine_min}",
+        _step("refine", "{refine_cmd}", "{refine_min}",
               save=[f"{W_}/{{refined_dir}}/"]),
         # per-chunk analysis on the pod that already holds the chunk's inputs (FARM.md 0.10); optional, small outputs
         _step("quality", "python -m dancecap.pose_quality {take} --smplx-dir {refined_dir} --tag rf2_noslip", 20, optional=True),
@@ -825,8 +825,19 @@ def build_job(chunk: Chunk, spec: DanceSpec, world: "W.World | None" = None, kin
     stages = stages_for(chunk, kind)
     est = chunk.estimate or estimate(chunk, spec)
     recipe = world.load_json("shared/refine_recipe.json") if world else None
+    r_args = refine_args(recipe, contact=None) if world else refine_args(recipe)
+    # K2 joint 2D + dual-avatar GPU kinematics is the default for all new jobs; sealed worlds whose
+    # shared/refine_recipe.json pins legacy `dancecap.pose_refine` stay bit-reproducible.
+    if recipe and recipe.get("tool") == "dancecap.pose_refine":
+        r_cmd = fmt("python -m dancecap.pose_refine {take} --src smplx --dst {refined_dir} {refine_args}",
+                    take=chunk.take, refined_dir=spec.refined_dir, refine_args=r_args)
+    else:
+        f_rec = (recipe or {}).get("filter") or {}
+        r_cmd = fmt("python -m dancecap.kinematics_k2 {take} --src smplx --dst {refined_dir} --root-hz {rhz} --rot-hz {thz} --device cuda",
+                    take=chunk.take, refined_dir=spec.refined_dir,
+                    rhz=f_rec.get("root_hz", 5.0), thz=f_rec.get("rot_hz", 8.0))
     ctx = {"chunk": chunk.id, "take": chunk.take, "dance": spec.name, "world_id": world.id if world else chunk.world_id,
-           "refined_dir": spec.refined_dir, "refine_args": refine_args(recipe, contact=None) if world else refine_args(recipe),
+           "refined_dir": spec.refined_dir, "refine_args": r_args, "refine_cmd": r_cmd,
            "front_min": max(30, math.ceil(2.0 * est["front_min"] + 20)), "fit_min": max(30, math.ceil(1.6 * est["fit_min"] + 15)),
            "refine_min": max(10, math.ceil(2 * est["refine_min"] + 5))}
     steps = []

@@ -138,7 +138,7 @@ def chunk_steps(chunk: C.Chunk, est: dict, refine_args: str, *, shape: bool, ref
     if shape:
         steps.append(C._step("pin", C.fmt("python -m dancecap.recap_front pin {chunk}", **ctx), 3, save=[f"dancecap/work/{take}/mamma_pin_betas.json"]))
     elif not variant:
-        steps += [C._step("refine", C.fmt("python -m dancecap.pose_refine {take} --src smplx --dst {d} {a}", d=refined_dir, a=refine_args, **ctx),
+        steps += [C._step("refine", C.fmt("python -m dancecap.kinematics_k2 {take} --src smplx --dst {d} --device cuda", d=refined_dir, **ctx),
                           max(10, math.ceil(2 * est["refine_min"] + 5)), save=[f"{w}/{refined_dir}/"]),
                   C._step("quality", C.fmt("python -m dancecap.pose_quality {take} --smplx-dir {d} --tag rf2_noslip", d=refined_dir, **ctx), 20, optional=True)]
     last = "fit" if (shape or variant) else "refined"

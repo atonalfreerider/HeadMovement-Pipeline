@@ -67,7 +67,8 @@ DEFAULT_POLICIES: dict[str, StepPolicy] = {
     "sam3d_body": StepPolicy("sam3d_body", required=False, max_retries=2),       # degrades to MAMMA without 3DB prior
     "fits": StepPolicy("fits", required=True, max_retries=3),
     "post": StepPolicy("post", required=True, max_retries=2),
-    "kinematics_ik": StepPolicy("kinematics_ik", required=False, max_retries=1), # K1 dual-avatar IK; keeps rf2_noslip on fail
+    "kinematics_k2": StepPolicy("kinematics_k2", required=False, max_retries=1, fallback_step="pose_refine"), # K2 default joint GPU kinematics
+    "kinematics_ik": StepPolicy("kinematics_ik", required=False, max_retries=1), # legacy K1 dual-avatar IK; keeps rf2_noslip on fail
     "analyses": StepPolicy("analyses", required=True, max_retries=2),
     "avatars": StepPolicy("avatars", required=False, max_retries=1),             # Quest delivers skeleton/mesh if avatars fail
     "export": StepPolicy("export", required=True, max_retries=2),
