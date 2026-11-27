@@ -2,3 +2,5 @@
 # (dancecap/remote/*.sh and the farm bootstrap scripts are shipped to Linux pods; tools/githooks/* run under sh.)
 *.sh text eol=lf
 tools/githooks/* text eol=lf
+pixel-intake/gradlew text eol=lf
+*.jar binary
