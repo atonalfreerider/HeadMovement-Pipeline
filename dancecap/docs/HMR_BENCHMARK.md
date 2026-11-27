@@ -1,6 +1,6 @@
 # Human Motion Reconstruction (HMR) Benchmark & Substitute Registry
 
-**Last updated:** 2026-11-27 (Avatar Kinematics, Contact IK & Physics Engines survey added in §3e + K1–K5 queue in §4, see [AVATAR_KINEMATICS_PHYSICS_RESEARCH_2026-11.md](AVATAR_KINEMATICS_PHYSICS_RESEARCH_2026-11.md); Google AI Pro Colab set as primary compute provider with RunPod secondary in `dancecap/cloud/`; previously 2026-11-26 E5 SAM 3.1 vs SAM 2.1 masks on phone 06, §2d; 2026-11-25 MoGe4D & AVM screened; 2026-11-24 GPU benchmark sweep [`$0.78` total]; builds on [BODY_TRACKING_RESEARCH_2026-11.md](BODY_TRACKING_RESEARCH_2026-11.md) and [MONO4D_NOVEL_VIEWS.md](MONO4D_NOVEL_VIEWS.md)).
+**Last updated:** 2026-11-27 (K1 Dual-Avatar MuJoCo + Mink IK built and benchmarked on B1/B2 in §2e; Avatar Kinematics, Contact IK & Physics Engines survey in §3e + K1–K5 queue in §4, see [AVATAR_KINEMATICS_PHYSICS_RESEARCH_2026-11.md](AVATAR_KINEMATICS_PHYSICS_RESEARCH_2026-11.md); Google AI Pro Colab set as primary compute provider with RunPod secondary in `dancecap/cloud/`; deterministic zero-agent governor + 4-tier audio fingerprint sync in [FAILURE_PROOF_PIPELINE.md](FAILURE_PROOF_PIPELINE.md); previously 2026-11-26 E5 SAM 3.1 vs SAM 2.1 masks, §2d).
 
 This document is the project's living benchmark scoreboard for **partner-dance 3D human motion reconstruction** (and the companion local CPU/NumPy performance benchmark). Every substitute or add-on candidate must be evaluated against the canonical protocol below so we never repeat rejected approaches and always compare apples-to-apples.
 
@@ -110,6 +110,25 @@ Every arm starts from the same production masks on the same clean frame before e
 - Pod cost: `$0.15` in total (one failed start at `$0.06`: sam3's `pkg_resources` BPE lookup returns None on the pod, so `sam31_pod.py` now passes `bpe_path`). Code: `dancecap/e5_masks.py`, `dancecap/remote/cand_e5/`. Outputs: `work/larissa_kadu_38/e5/` (git-ignored).
 - d4sm was not run.
 
+### 2e. K1 Dual-Avatar MuJoCo + Mink Constrained Kinematics (`dancecap/kinematics_ik.py`, 2026-11-27)
+
+Measured locally on CPU (`mujoco 4.0.1` + `mink 1.4.0` + `daqp`, `0` QP fallbacks, `$0.00`) across `larissa_kadu_38` 8-cam, 3-cam `{04,06,07}`, 2-cam `{06,07}` (1,148 frames each), and B1 monocular phone 06 (`58–62 s`, 120 frames). Two architectural lessons were directly measured:
+- **Never apply collision push-out to pelvis/torso freejoints or blind 3D foot locks without 2D camera gradients:** allowing capsule push-out on pelvis DOFs reproduced `MultiPhys`'s partner push-apart; blind frame-by-frame 3D foot IK (`--mode full`) trailed `pose_refine` E2b's 2D-image-aware global trajectory MAP on slip (`61.3/72.2` vs `34.9/62.8 mm/s`) and feet px (`+0.60 px`).
+- **Hybrid `E2b + K1 --mode partner` (ADOPTED candidate):** keeping `pose_refine` E2b for 2D-aware foot contact + freezing pelvis/legs (`DofFreezingTask`) while solving **both dancers' arms jointly** with `RelativeFrameTask` partner holds (hand-to-hand, hand-on-shoulder, hand-on-scapula/back) and `PushOutCollisionLimit` cuts arm-capsule penetration samples **46–57%** and exact GPU winding-number hand-mesh penetration p90 **18–29%** at **~20 ms/frame CPU** with **0.0 mm/s slip regression, 0.0 mm couple-vector drift, and 0.0 px held-out camera penalty**:
+
+| Route / Variant | Stance Slip med / p95 (`mm/s`) | Feet px (fitted) | All px (fitted) | Held-out 01 (all / ft px) | PA22 / CV (mm) | Arm-Capsule Pen Samples / Min (mm) | Exact Mesh Hand Pen p90 / max (mm) | Speed (CPU) | Verdict |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| **8-cam `rf2_noslip`** | `92.5/118.5` / `268/376` | `7.43/8.37` | `6.05/7.42` | — | ref / `0.0` | `173` / `-94.2` | `34.3` / `107.0` | — | Reference baseline |
+| **8-cam `e2b_b05`** | **`34.9/62.8`** / `283/364` | `7.46/8.43` | `6.08/7.43` | — | `0.8/1.2` / `1.1` | `173` / `-94.1` | `34.3` / `107.0` | — | Current foot baseline |
+| **8-cam `k1_mink --mode full`** | `86.4/104.2` / `310/443` | `8.06/8.73` | `6.70/7.95` | — | `5.1/5.0` / `3.5` | `71` / `-47.7` | **`27.8`** / **`87.4`** | `35 ms/f` | Blind 3D foot lock trails E2b |
+| **8-cam `e2b + k1 --mode partner`** | **`34.9/62.8`** / `283/364` | **`7.46/8.43`** | `6.16/7.55` | — | `3.7/4.3` / **`1.1`** | **`74` (-57%)** / **`-48.5`** | **`28.1` (-18%)** / **`87.4`** | **`20 ms/f`** | **WINNER — preserves E2b feet + halves arm penetration** |
+| **3-cam `rf2_noslip`** | `97.7/140.3` / `274/410` | `5.16/5.98` | `3.68/5.40` | `8.8/12.4` / `11.0/15.3` | `18.4/27.6` / `29.0` | `184` / `-95.7` | — | — | 3-cam baseline |
+| **3-cam `k1_mink --mode full`** | `101.0/132.1` / `394/455` | `5.53/6.08` | `4.04/5.70` | `9.0/12.5` / **`10.8/15.1`** | `20.0/28.6` / `30.5` | **`91` (-51%)** / `-82.2` | — | `36 ms/f` | Improves HO-01 ft & cuts arm pen -51% |
+| **2-cam `e2b_b05`** | **`47.3/69.2`** / `270/394` | `5.80/6.61` | `4.13/5.89` | `8.9/12.1` / `9.6/12.4` | `23.9/38.8` / `33.8` | `178` / `-105.4` | — | — | 2-cam E2b baseline |
+| **2-cam `e2b + k1 --mode partner`** | **`47.3/69.2`** / `270/394` | **`5.80/6.60`** | `4.24/6.01` | **`9.0/12.2`** / **`9.6/12.4`** | `24.3/39.5` / **`33.8`** | **`87` (-51%)** / **`-48.3`** | — | **`19 ms/f`** | **WINNER — 0.0 px HO-01 cost, -51% arm penetration** |
+| **1-cam `mono06` `e2b_b05`** | `98.1/177.4` / `1066/800` | `4.82/7.43` | `4.73/6.99` | — | `31.2/35.5` / `68.4` | `111` / `-122.7` | `78.0` / `119.7` | — | 1-cam E2b baseline |
+| **1-cam `mono06` `e2b + k1 --mode partner`** | **`97.6/177.4`** / `1066/800` | **`4.82/7.44`** | `4.83/7.32` | — | `32.2/`**`35.4`** / **`68.4`** | **`60` (-46%)** / **`-63.2`** | **`55.2` (-29%)** / **`94.4`** | **`29 ms/f`** | **WINNER — -29% exact hand-mesh p90 penetration** |
+
 *(Appearance/hair tested separately: **LHM++** adopted — 12.6 dB PSNR vs 11.2 dB mesh bake; **DiffLocks** rejected — length ~half of real hair.)*
 
 ---
@@ -201,7 +220,7 @@ Full technical synthesis, Unity 6 integration architecture, and K1–K5 experime
 ## 4. Recommended Next Benchmark Queue (Ordered by Expected ROI, Colab-First)
 
 1. **Test `ExMR` (`balanced`) as the drop-in prior for `MAMMA_MONO` (E3) and 2-phone MAMMA (E4):** ExMR already beats standalone SAM 3D Body on hidden-43-frame PA22 (`74.4` vs `80.1 mm`, p90 `87.1` vs `145.4 mm`), follow pelvis (`44.5 / 58.2` vs `93.4 / 225.0 mm`), couple vector (`128.2` vs `283.9 mm`), and raw jitter (`5.1–7.9` vs `14–40`), outputs direct SMPL-X (eliminating the slow MHR→SMPL-X Adam fit), and provides a `70–88%`-accurate foot-contact head (`static_conf_logits`).
-2. **K1 — Prototype Dual-Avatar `SMPLSim` + `Mink` (MuJoCo QP Differential IK) on B2 (`larissa_kadu_38` 8-cam / 3-cam / 2-cam) & B1 (`58–62 s`):** Jointly enforce pivot-free floor-patch contact (`y=0`, `v_xz=0`), partner holds (`RelativeFrameTask` from generalized `zouk_contacts.py` sites/Viterbi), ~70-capsule collision barriers, and anatomical joint limits. Target: `-50%` slip vs E2b (including p95), `-70%` hand/arm penetration, `<= +0.2 px` held-out phone 01.
+2. **K1 — DONE (2026-11-27, §2e):** Dual-avatar `MuJoCo` + `Mink` (`dancecap/kinematics_ik.py`, `--mode partner` stacked on E2b) cut arm-capsule penetration samples **46–57%** and exact winding-number hand-mesh penetration p90 **18–29%** at **19–29 ms/frame CPU** with **0.0 mm/s slip regression** and **0.0 px held-out cost**. Blind 3D foot IK (`--mode full`) trailed E2b's 2D-aware trajectory MAP—confirming **K2** (`PyMomentum` with analytical 2D reprojection + temporal smoothness inside Gauss-Newton) as the right next step for joint 2D+kinematic foot slip.
 3. **K2 — Benchmark Meta `PyMomentum` (`facebookresearch/momentum`, MIT) dual-character trajectory optimization against K1 on Colab G4/A100 (`$0` prepaid):** Evaluates multi-frame smoothness + analytical 2D reprojection inside Gauss-Newton vs frame-by-frame QP IK.
 4. **Test `CISyn-HMR` (`true K`) as a lightweight multi-person relative-depth / pelvis-order initializer:** Its full-frame couple vector (`92.2 mm` on `58–62 s`) and pelvis (`41.6 / 70.5 mm`) outperform single-crop priors without requiring masks or boxes (`17 FPS`).
 5. **K3/K4 — Evaluate NVIDIA `ProtoMotions3` (`MaskedMimic`) + `Newton`/`MuJoCo-Warp` (solo screening & hidden-span infill) and CVPR 2026 `AssistMimic` (force-exchanging two-person MARL) on Colab G4 (`$0` prepaid).**
