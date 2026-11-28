@@ -96,3 +96,37 @@ def test_k2_is_default_refinement_engine_across_pipeline():
     assert "kinematics_k2" in governor.DEFAULT_POLICIES
     assert governor.DEFAULT_POLICIES["kinematics_k2"].fallback_step == "pose_refine"
 
+
+def test_unwrap_anatomical_pose_fixes_backwards_twisted_torso():
+    from scipy.spatial.transform import Rotation as Rot
+    T = 5
+    # Pelvis rotated +170 deg wrong, spine twisted -175 deg to compensate (Carlos & Aline intro failure mode)
+    go = np.tile(Rot.from_euler("y", 170.0, degrees=True).as_rotvec(), (T, 1))
+    bp = np.zeros((T, 21, 3), dtype=np.float64)
+    bp[:, 2] = Rot.from_euler("y", -65.0, degrees=True).as_rotvec()
+    bp[:, 5] = Rot.from_euler("y", -60.0, degrees=True).as_rotvec()
+    bp[:, 8] = Rot.from_euler("y", -50.0, degrees=True).as_rotvec()
+    bp[:, 11] = Rot.from_euler("y", 140.0, degrees=True).as_rotvec()  # impossible 140 deg owl neck
+
+    R_chest_before = (Rot.from_rotvec(go) * Rot.from_rotvec(bp[:, 2])
+                      * Rot.from_rotvec(bp[:, 5]) * Rot.from_rotvec(bp[:, 8]))
+    z = {"global_orient": go.copy(), "body_pose": bp.reshape(T, 63).copy()}
+    rep = k2.unwrap_anatomical_pose(z)
+    assert rep["spine_unwrapped_frames"] == T
+
+    bp_out = z["body_pose"].reshape(T, 21, 3)
+    _, t1 = k2._swing_twist_y_np(bp_out[:, 2])
+    _, t2 = k2._swing_twist_y_np(bp_out[:, 5])
+    _, t3 = k2._swing_twist_y_np(bp_out[:, 8])
+    _, tn = k2._swing_twist_y_np(bp_out[:, 11])
+    assert np.all(np.abs(t1 + t2 + t3) <= 56.5)
+    assert np.all(np.abs(tn) <= 58.5)
+
+    # Chest facing must remain preserved after unwrapping excess twist into pelvis
+    R_chest_after = (Rot.from_rotvec(z["global_orient"]) * Rot.from_rotvec(bp_out[:, 2])
+                     * Rot.from_rotvec(bp_out[:, 5]) * Rot.from_rotvec(bp_out[:, 8]))
+    fwd_before = R_chest_before.apply([0, 0, 1])
+    fwd_after = R_chest_after.apply([0, 0, 1])
+    assert np.allclose(fwd_before, fwd_after, atol=1e-2)
+
+

@@ -108,6 +108,12 @@ class K2Config:
     coll_margin_m: float = 0.005
     coll_scale_m: float = 0.012
     # Anatomical limits, temporal smoothness, and pose prior
+    enable_anatomical_unwrap: bool = True
+    max_spine_vert_twist_deg: float = 22.0
+    max_spine_total_twist_deg: float = 56.0
+    max_spine_vert_swing_deg: float = 38.0
+    max_neck_twist_deg: float = 58.0
+    max_neck_swing_deg: float = 52.0
     w_limit: float = 1.0
     w_smooth_leg: float = 1.0
     w_smooth_arm: float = 1.2
@@ -494,6 +500,103 @@ def multi_step_contact_slip(s, pair_w, lags: tuple[int, ...] = (1, 2, 4),
     return total / max(w_sum, 1.0)
 
 
+# ------------------------------------------------------------------------------------------------ anatomical spine unwrap & ROM
+
+def _swing_twist_y_np(rotvecs: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Vectorized swing-twist decomposition around +Y for (T, 3) rotvecs.
+
+    Returns (swing_quats_xyzw (T, 4), twist_deg (T,) in [-180, +180]).
+    """
+    q = Rot.from_rotvec(rotvecs).as_quat()  # (T, 4) xyzw
+    neg = q[:, 3] < 0.0
+    q = np.where(neg[:, None], -q, q)
+    # Twist around Y keeps (0, qy, 0, qw)
+    tw_q = np.zeros_like(q)
+    tw_q[:, 1] = q[:, 1]
+    tw_q[:, 3] = q[:, 3]
+    nrm = np.linalg.norm(tw_q, axis=-1, keepdims=True)
+    good = nrm[:, 0] > 1e-6
+    tw_q = np.where(good[:, None], tw_q / np.maximum(nrm, 1e-6), np.array([0.0, 0.0, 0.0, 1.0]))
+    neg_tw = tw_q[:, 3] < 0.0
+    tw_q = np.where(neg_tw[:, None], -tw_q, tw_q)
+    twist_deg = np.degrees(2.0 * np.arctan2(tw_q[:, 1], tw_q[:, 3]))
+    # swing = q * inv(twist)
+    swing_q = (Rot.from_quat(q) * Rot.from_quat(tw_q).inv()).as_quat()
+    neg_sw = swing_q[:, 3] < 0.0
+    swing_q = np.where(neg_sw[:, None], -swing_q, swing_q)
+    return swing_q, twist_deg
+
+
+def _clamp_quat_angle_np(q_xyzw: np.ndarray, max_deg: float) -> np.ndarray:
+    """Clamp (T, 4) xyzw quaternions' geodesic angle from identity to max_deg."""
+    rv = Rot.from_quat(q_xyzw).as_rotvec()
+    ang = np.linalg.norm(rv, axis=-1, keepdims=True)
+    max_rad = np.radians(max_deg)
+    scale = np.where(ang > max_rad, max_rad / np.maximum(ang, 1e-8), 1.0)
+    return Rot.from_rotvec(rv * scale).as_quat()
+
+
+def _rot_y_deg(deg: np.ndarray) -> Rot:
+    """Fast shape-safe rotation about +Y for 1D (T,) degree arrays."""
+    rv = np.zeros((len(deg), 3), dtype=np.float64)
+    rv[:, 1] = np.radians(deg)
+    return Rot.from_rotvec(rv)
+
+
+def unwrap_anatomical_pose(z: dict, cfg: K2Config | None = None) -> dict:
+    """Unwrap impossible backwards-twisted MAMMA torsos into pelvis yaw & clamp neck/spine ROM.
+
+    When monocular MAMMA flips a dancer's pelvis ~180 deg and twists spine1/2/3 by 120-400 deg
+    to keep the chest facing the camera, this transfers the excess axial twist beyond
+    `max_spine_total_twist_deg` down into `global_orient` (preserving upper-chest facing!)
+    and clamps vertebral/neck twists and swings to anatomical limits.
+    """
+    cfg = cfg or K2Config()
+    go = np.asarray(z["global_orient"], float).reshape(-1, 3).copy()
+    bp = np.asarray(z["body_pose"], float).reshape(-1, 21, 3).copy()
+
+    # Body-pose 0-based indices: spine1=2, spine2=5, spine3=8, neck=11
+    sw1, tw1 = _swing_twist_y_np(bp[:, 2])
+    sw2, tw2 = _swing_twist_y_np(bp[:, 5])
+    sw3, tw3 = _swing_twist_y_np(bp[:, 8])
+    total = tw1 + tw2 + tw3
+    max_tot = cfg.max_spine_total_twist_deg
+    max_v = cfg.max_spine_vert_twist_deg
+    over = np.abs(total) > max_tot
+
+    unwrapped_frames = int(over.sum())
+    if unwrapped_frames > 0:
+        target_tot = np.clip(total, -max_tot, max_tot)
+        excess = ((total - target_tot + 180.0) % 360.0) - 180.0
+        excess_deg = np.where(over, excess, 0.0)
+        R_go = Rot.from_rotvec(go) * _rot_y_deg(excess_deg)
+        go = R_go.as_rotvec()
+        tw1 = np.where(over, np.clip(target_tot * 0.30, -max_v, max_v), np.clip(tw1, -max_v, max_v))
+        tw2 = np.where(over, np.clip(target_tot * 0.35, -max_v, max_v), np.clip(tw2, -max_v, max_v))
+        tw3 = np.where(over, np.clip(target_tot * 0.35, -max_v, max_v), np.clip(tw3, -max_v, max_v))
+    else:
+        tw1 = np.clip(tw1, -max_v, max_v)
+        tw2 = np.clip(tw2, -max_v, max_v)
+        tw3 = np.clip(tw3, -max_v, max_v)
+
+    sw1 = _clamp_quat_angle_np(sw1, cfg.max_spine_vert_swing_deg + 2.0)
+    sw2 = _clamp_quat_angle_np(sw2, cfg.max_spine_vert_swing_deg)
+    sw3 = _clamp_quat_angle_np(sw3, cfg.max_spine_vert_swing_deg)
+    bp[:, 2] = (Rot.from_quat(sw1) * _rot_y_deg(tw1)).as_rotvec()
+    bp[:, 5] = (Rot.from_quat(sw2) * _rot_y_deg(tw2)).as_rotvec()
+    bp[:, 8] = (Rot.from_quat(sw3) * _rot_y_deg(tw3)).as_rotvec()
+
+    # Neck (body_pose index 11) swing-twist clamp
+    sw_n, tw_n = _swing_twist_y_np(bp[:, 11])
+    tw_n = np.clip(tw_n, -cfg.max_neck_twist_deg, cfg.max_neck_twist_deg)
+    sw_n = _clamp_quat_angle_np(sw_n, cfg.max_neck_swing_deg)
+    bp[:, 11] = (Rot.from_quat(sw_n) * _rot_y_deg(tw_n)).as_rotvec()
+
+    z["global_orient"] = go.astype(z["global_orient"].dtype)
+    z["body_pose"] = bp.reshape(len(go), 63).astype(z["body_pose"].dtype)
+    return {"spine_unwrapped_frames": unwrapped_frames}
+
+
 # ------------------------------------------------------------------------------------------------ core GPU joint optimizer
 
 def _build_arm_collision_pair_specs(caps: dict[str, dict[str, list[dict]]]) -> list[tuple[tuple[str, dict, bool], tuple[str, dict, bool]]]:
@@ -553,6 +656,8 @@ def refine_dual_k2(
         z = {k: (np.array(v, copy=True) if isinstance(v, np.ndarray) else v) for k, v in sm[r].items()}
         z.pop("smoothing", None)
         z.pop("stance", None)
+        if cfg.enable_anatomical_unwrap:
+            unwrap_anatomical_pose(z, cfg)
         aux: dict = {}
         if cfg.prefilter:
             zf, frep, st = pr.filter_and_contacts(z, "filter", cfg.root_hz, cfg.rot_hz, aux=aux)
