@@ -56,7 +56,6 @@ export function takeHeader(app, take, detail, tab) {
       h("button", { class: "btn", onclick: async () => (await A()).exportDialog(app, take) }, "Export to Unity"),
       h("button", { class: "btn", onclick: async () => (await A()).openUnity(app) }, "Open Unity"),
       h("button", { class: "btn ghost", onclick: async () => (await A()).loadCaptureDialog(app, take) }, "Load capture"),
-      h("button", { class: "btn ghost", onclick: async () => (await A()).consentDialog(app, take) }, "Consent…"),
       h("button", { class: "btn ghost", title: "Open the take's work folder in Explorer", onclick: async () => (await A()).reveal(take, "work") }, "Reveal")),
     h("nav", { class: "tabs", "aria-label": "Take" }, tabs.map(([id, href, label]) => h("a", { href, class: tab === id ? "active" : "" }, label,
       id === "videos" && needCt ? h("span", { class: "count" }, pill(String(needCt), ct.conflict ? "crit" : "warn", "camera types to confirm")) : null,

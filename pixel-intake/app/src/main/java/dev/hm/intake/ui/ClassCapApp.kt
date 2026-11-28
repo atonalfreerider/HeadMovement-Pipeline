@@ -62,7 +62,7 @@ fun ClassCapApp(vm: AppViewModel, cloud: CloudViewModel) {
                 title = { Text("Pair with ${p.host}?") },
                 text = {
                     Text(
-                        "Videos, dancer names and consent will be uploaded to ${p.host} as \"${p.device}\"." +
+                        "Videos and dancer names will be uploaded to ${p.host} as \"${p.device}\"." +
                             (p.replaces?.let { "\nThis replaces the current pairing with $it." } ?: "") +
                             "\nOnly confirm if you just ran the pair command on your PC."
                     )

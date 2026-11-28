@@ -546,11 +546,6 @@ label.typed { display: flex; flex-direction: column; gap: 6px; }
 .toml-preview { font: 12px/1.5 var(--mono); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 10px; white-space: pre; overflow: auto; max-height: 460px; }
 .checklist { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 4px; }
 .checklist li { display: flex; gap: 8px; align-items: baseline; }
-.consent-tbl td, .consent-tbl th { text-align: center; }
-.consent-tbl td:first-child, .consent-tbl th:first-child { text-align: left; }
-.tri { font: inherit; min-width: 40px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--surface-2); color: var(--text-2); cursor: pointer; padding: 2px 6px; }
-.tri.yes { background: var(--good); border-color: var(--good); color: #fff; }
-.tri.no { background: transparent; border-color: var(--crit); color: var(--crit-text); }
 
 /* ------------------------------------------------------------------------------------------- runpod */
 .pod-card { border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; background: var(--surface-1); display: flex; flex-direction: column; gap: 8px; }

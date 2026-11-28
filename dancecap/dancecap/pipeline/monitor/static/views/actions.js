@@ -1,5 +1,5 @@
 // Shared actions: Plan & run (the only path to a paid pod: plan -> explicit approval -> run), Export to Unity,
-// Narrate moves, Open Unity / Load capture, consent, stop a run, reveal in Explorer.
+// Narrate moves, Open Unity / Load capture, stop a run, reveal in Explorer.
 import { h, replace, fmtDur, fmtUSD, fmtEta, fmtCostBand, fmtBytes, debounce } from "../util.js";
 import { get, post, patch, seg } from "../api.js";
 import { openDialog, toast, errorText, confirmDialog } from "../components/dialog.js";
@@ -392,65 +392,6 @@ export async function loadCaptureDialog(app, take) {
       try { const r = await post("/api/unity/load", { capture: sel.value }); toast(`Loaded (rc ${r.rc}). ${r.output || ""}`, "good"); }
       catch (e) { toast(errorText(e), "crit"); return false; }
     } }],
-  });
-}
-
-// ------------------------------------------------------------------------------------------------ consent
-
-const SCOPES = [
-  ["capture", "capture"], ["fit_3d", "3D fit"], ["ml_analysis", "ML analysis"], ["cloud_processing", "cloud (Runpod)"],
-  ["name_shown", "name shown"], ["level_shown", "level shown"], ["publication", "publication"], ["public_repo", "public repo"],
-];
-
-export async function consentDialog(app, take) {
-  let d;
-  try { d = await get(`/api/takes/${seg(take)}`); } catch (e) { toast(errorText(e), "crit"); return; }
-  const roles = Object.keys(d.dancers || { lead: 1, follow: 1 });
-  const c = JSON.parse(JSON.stringify(d.consent || {}));
-  for (const r of roles) c[r] = c[r] || {};
-  const cycle = (v) => (v === false ? true : false);   // informational record: yes <-> no (unset counts as yes)
-  const label = (v) => (v === false ? "no" : "yes");
-  const btn = (role, k) => {
-    const b = h("button", { type: "button", class: ["tri", c[role][k] === false ? "no" : "yes"] }, label(c[role][k]));
-    b.addEventListener("click", () => {
-      c[role][k] = cycle(c[role][k]);
-      b.textContent = label(c[role][k]);
-      b.className = "tri " + (c[role][k] === false ? "no" : "yes");
-    });
-    return b;
-  };
-  const rights = h("input", { type: "text", value: c.source_rights && c.source_rights !== "?" ? c.source_rights : "", placeholder: "who owns the footage / permission" });
-  const bys = h("input", { type: "text", value: c.bystanders && c.bystanders !== "?" ? c.bystanders : "", placeholder: "bystanders visible? blurred?" });
-  return new Promise((resolve) => {
-    openDialog({
-      title: `Consent — ${take}`, wide: true,
-      body: h("div", { class: "wiz-body" },
-        h("p", { class: "muted" }, "An informational record in the take TOML [consent]; nothing waits on it. Owner decision 2026-11-26: the dancers fully consent every time these videos are made, so every scope defaults to yes. Click to toggle yes / no."),
-        h("table", { class: "tbl compact consent-tbl" },
-          h("thead", null, h("tr", null, h("th", null, "dancer"), SCOPES.map(([, l]) => h("th", null, l)))),
-          h("tbody", null, roles.map((r) => h("tr", null,
-            h("td", null, h("strong", null, r), " ", h("span", { class: "muted" }, (d.dancers[r] || {}).name || "")),
-            SCOPES.map(([k]) => h("td", null, btn(r, k))))))),
-        h("div", { class: "form-grid" },
-          h("label", { class: "field" }, h("span", null, "Source rights"), rights),
-          h("label", { class: "field" }, h("span", null, "Bystanders"), bys))),
-      actions: [{ label: "Cancel", onClick: () => resolve(false) }, { label: "Save", kind: "primary", onClick: async () => {
-        const consent = {};
-        for (const r of roles) consent[r] = c[r];
-        consent.source_rights = rights.value.trim() || "?";
-        consent.bystanders = bys.value.trim() || "?";
-        try {
-          await patch(`/api/takes/${seg(take)}`, { consent }, { ifMatch: d.toml_etag });
-          toast("Consent saved to the take TOML.", "good");
-          app.refreshNow();
-          resolve(true);
-        } catch (e) {
-          toast(e.status === 412 ? "The take TOML changed meanwhile: reopen the dialog." : errorText(e), "crit");
-          return false;
-        }
-      } }],
-      onClose: () => resolve(false),
-    });
   });
 }
 

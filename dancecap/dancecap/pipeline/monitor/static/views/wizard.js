@@ -1,6 +1,6 @@
 // New-capture wizard (#/new, PIPELINE_MONITOR.md 6.3): 1 Sources (videos + soundtrack + take name + capture type),
 // 2 Videos & camera types (probe suggestions pre-filled, you confirm), 3 Dancers (statures, shoes, re-ID description,
-// portrait), 4 Dance (level, category, song), 5 Consent, 6 Review (TOML preview from a dry run) and Create.
+// portrait), 4 Dance (level, category, song), 5 Review (TOML preview from a dry run) and Create.
 // Files are picked through the native dialog on the server (browsers never reveal real paths).
 import { h, replace, fmtBytes, fmtClock, session, debounce } from "../util.js";
 import { get, post, seg } from "../api.js";
@@ -8,22 +8,18 @@ import { pill } from "../components/status.js";
 import { toast, errorText, confirmDialog } from "../components/dialog.js";
 import { cameraTypeControl, CLASS_LABEL, classOf } from "../components/cameraType.js";
 
-const STEPS = ["Sources", "Videos & camera types", "Dancers", "Dance", "Consent", "Review & create"];
+const STEPS = ["Sources", "Videos & camera types", "Dancers", "Dance", "Review & create"];
 const LEVELS = ["professional", "intermediate", "novice"];
 const CATEGORIES = [["demo", "demo"], ["lesson", "lesson"], ["jack_and_jill", "jack & jill"]];
-const SCOPES = [["capture", "capture"], ["fit_3d", "3D fit"], ["ml_analysis", "ML analysis"], ["cloud_processing", "cloud (Runpod)"],
-  ["name_shown", "name shown"], ["level_shown", "level shown"], ["publication", "publication"], ["public_repo", "public repo"]];
 const SHOES = [["barefoot", "barefoot (0 cm)", 0], ["sneakers", "sneakers (2.5 cm)", 0.025], ["heels", "dance heels (6 cm)", 0.06], ["custom", "custom…", null]];
 const TAKE_RE = /^[a-z0-9][a-z0-9_]{0,47}$/;
 
 function blank() {
   const dancer = () => ({ name: "", stature: "", shoe: "sneakers", shoe_cm: "", description: "", portrait: null });
-  // informational record, owner-attested (2026-11-26): every scope defaults to yes and nothing gates on it
-  const consent = () => Object.fromEntries(SCOPES.map(([k]) => [k, true]));
   return { step: 0, videos: [], soundtrack: null, take: "", takeEdited: false, source_mode: "reference", capture_type: "auto",
     folder: "", dancers: { lead: dancer(), follow: dancer() },
     dance: { level: "professional", category: "demo", song: "", artist: "", date: "", venue: "" },
-    consent: { lead: consent(), follow: consent(), source_rights: "", bystanders: "" }, preview: null, problems: [] };
+    preview: null, problems: [] };
 }
 
 /** Same rules as intake.parse_stature: 5'8" | 5 ft 8 in | 173 cm | 173 | 1.727 | 1.727 m -> metres. */
@@ -56,6 +52,7 @@ export default {
   title: () => "New capture",
   async mount(root, route, app) {
     let w = session.get("wizard", null) || blank();
+    w.step = Math.max(0, Math.min(STEPS.length - 1, w.step || 0));
     const save = debounce(() => session.set("wizard", { ...w, preview: null }), 200);
     const stepper = h("div", { class: "stepper", role: "tablist" });
     const body = h("div", { class: "wiz-body" });
@@ -92,12 +89,12 @@ export default {
       replace(stepper, STEPS.map((label, i) => h("button", { role: "tab", "aria-selected": String(i === w.step),
         class: [i === w.step ? "active" : "", i !== w.step && i < w.step ? (stepOk(i) ? "ok" : "bad") : ""],
         onclick: () => go(i) }, h("span", { class: "n" }, i < w.step && stepOk(i) ? "✓" : String(i + 1)), label)));
-      replace(body, [stepSources, stepVideos, stepDancers, stepDance, stepConsent, stepReview][w.step]());
+      replace(body, [stepSources, stepVideos, stepDancers, stepDance, stepReview][w.step]());
       replace(foot,
         w.step > 0 ? h("button", { class: "btn", onclick: () => go(w.step - 1) }, "← Back") : null,
         h("span", { class: "spacer" }),
-        !stepOk(w.step) && w.step < 5 ? h("span", { class: "muted small" }, stepHint(w.step)) : null,
-        w.step < 5 ? h("button", { class: "btn primary", onclick: () => go(w.step + 1), disabled: !stepOk(w.step) }, `Next: ${STEPS[w.step + 1]} →`) : null);
+        !stepOk(w.step) && w.step < 4 ? h("span", { class: "muted small" }, stepHint(w.step)) : null,
+        w.step < 4 ? h("button", { class: "btn primary", onclick: () => go(w.step + 1), disabled: !stepOk(w.step) }, `Next: ${STEPS[w.step + 1]} →`) : null);
       schedulePoll();
     }
     function stepHint(i) {
@@ -108,7 +105,7 @@ export default {
     }
     function go(i) {
       if (i > w.step) for (let k = w.step; k < i; k++) if (!stepOk(k)) { w.step = k; draw(); return; }
-      w.step = Math.max(0, Math.min(5, i));
+      w.step = Math.max(0, Math.min(4, i));
       draw();
       root.closest(".main") && (root.closest(".main").scrollTop = 0);
     }
@@ -343,31 +340,6 @@ export default {
     }
 
     // ---------------------------------------------------------------------------------------------- step 5
-    function stepConsent() {
-      const c = w.consent;
-      const label = (v) => (v === false ? "no" : "yes");
-      const tri = (role, k) => {
-        const b = h("button", { type: "button", class: ["tri", c[role][k] === false ? "no" : "yes"] }, label(c[role][k]));
-        b.addEventListener("click", () => { c[role][k] = c[role][k] === false; draw(); });
-        return b;
-      };
-      const rights = h("input", { type: "text", value: c.source_rights, placeholder: "who owns the footage / permission" });
-      rights.addEventListener("input", () => { c.source_rights = rights.value; save(); });
-      const bys = h("input", { type: "text", value: c.bystanders, placeholder: "bystanders visible? blurred?" });
-      bys.addEventListener("input", () => { c.bystanders = bys.value; save(); });
-      return h("div", { class: "card" },
-        h("p", { class: "muted" }, "Optional, informational record in the take TOML [consent]; nothing waits on it. Owner decision 2026-11-26: the dancers fully consent every time these videos are made, so every scope defaults to yes. Click to toggle yes / no."),
-        h("table", { class: "tbl compact consent-tbl" },
-          h("thead", null, h("tr", null, h("th", null, "dancer"), SCOPES.map(([, l]) => h("th", null, l)))),
-          h("tbody", null, ["lead", "follow"].map((r) => h("tr", null,
-            h("td", null, h("strong", null, r), " ", h("span", { class: "muted" }, w.dancers[r].name)),
-            SCOPES.map(([k]) => h("td", null, tri(r, k))))))),
-        h("div", { class: "form-grid" },
-          h("label", { class: "field" }, h("span", null, "Source rights"), rights),
-          h("label", { class: "field" }, h("span", null, "Bystanders"), bys)));
-    }
-
-    // ---------------------------------------------------------------------------------------------- step 6
     function request(dry) {
       const dancers = {};
       for (const r of ["lead", "follow"]) {
@@ -377,10 +349,9 @@ export default {
         dancers[r] = { name: d.name.trim(), stature_m: st !== null ? st : d.stature, shoe_sole_m: shoe && shoe[2] !== null ? shoe[2] : (parseFloat(d.shoe_cm) || 0) / 100,
           description: d.description.trim(), portrait: d.portrait ? { handle: d.portrait.handle } : null };
       }
-      const consent = { lead: w.consent.lead, follow: w.consent.follow, source_rights: w.consent.source_rights.trim() || "?", bystanders: w.consent.bystanders.trim() || "?" };
       return { dry_run: dry, take: w.take, source_mode: w.source_mode, capture_type: w.capture_type,
         videos: w.videos.map((v) => ({ handle: v.handle, cam: v.cam, excluded: !v.use, type: v.type ? { mount: v.type.mount, zoom: v.type.zoom } : undefined })),
-        soundtrack: w.soundtrack ? { handle: w.soundtrack.handle } : null, dancers, dance: { ...w.dance }, consent };
+        soundtrack: w.soundtrack ? { handle: w.soundtrack.handle } : null, dancers, dance: { ...w.dance } };
     }
     let previewSeq = 0;
     async function runPreview(out) {
@@ -406,7 +377,6 @@ export default {
         [true, w.soundtrack ? `soundtrack: ${w.soundtrack.name}` : "no soundtrack (clocks from the phones' own audio)", !w.soundtrack],
         [["lead", "follow"].every((r) => statureOk(w.dancers[r].stature)), `statures: ${["lead", "follow"].map((r) => { const v = parseStature(w.dancers[r].stature); return `${r} ${v ? v.toFixed(3) + " m" : "?"}`; }).join(", ")}`],
         [true, `camera types: ${ct.set} set by you, ${ct.sugg} suggested (confirm later in Video Review), ${used.length - ct.set - ct.sugg} unset`, ct.set < used.length],
-        [true, "consent: owner-attested (informational record, never a gate)"],
       ];
       return h("ul", { class: "checklist" }, items.map(([ok, text, warn]) => h("li", null,
         h("span", { class: ok && !warn ? "good-text" : ok ? "warn-text" : "crit-text", "aria-hidden": "true" }, ok && !warn ? "✓" : ok ? "!" : "✕"), text)));
