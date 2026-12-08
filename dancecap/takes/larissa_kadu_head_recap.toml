@@ -1,0 +1,67 @@
+# Larissa & Kadu Head Movement Class Recap (2026-12-05, 4 cameras)
+name = "larissa_kadu_head_recap"
+source_dir = "/home/john/Desktop/larissa-kadu-head-recap"
+alignment = "../work/larissa_kadu_head_recap/clock/alignment.json"
+exclude = []
+window = [13.039, 220.915]
+keyframe_span = [13.039, 220.915]
+keyframe_step = 4.0
+
+[timeline]
+anchor = 0.0
+hz = 30.0
+
+[ingest]
+max_fps = 30
+
+[sync]
+required = true
+
+[dance]
+level = "professional"
+category = "lesson"
+soundtrack = false
+
+[consent]
+owner_attested = true
+
+[export]
+smplx_dir = "smplx_k2"
+
+[dancers.lead]
+name = "Kadu"
+pid = 1
+stature_m = 1.727
+shoe_sole_m = 0.025
+description = "Kadu (lead): white short-sleeve shirt, black pants, shaved head"
+
+[dancers.follow]
+name = "Larissa"
+pid = 2
+stature_m = 1.651
+shoe_sole_m = 0.025
+description = "Larissa (follow): cream knit long-sleeve sweater, black wide-leg pants, long red hair"
+
+[cameras."01"]
+file = "IMG_1436.MOV"
+mount = "handheld"
+zoom = true
+source = "auto"
+
+[cameras."02"]
+file = "PXL_20261205_195618384.TS.mp4"
+mount = "handheld"
+zoom = true
+source = "auto"
+
+[cameras."03"]
+file = "PXL_20261205_195623893.mp4"
+mount = "handheld"
+zoom = true
+source = "auto"
+
+[cameras."04"]
+file = "PXL_20261205_195631463.TS.mp4"
+mount = "handheld"
+zoom = true
+source = "auto"

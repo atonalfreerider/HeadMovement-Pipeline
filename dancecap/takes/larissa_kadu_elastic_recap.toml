@@ -1,0 +1,61 @@
+# Larissa & Kadu Elastic Class Recap (2026-12-04, new room, 3 cameras)
+name = "larissa_kadu_elastic_recap"
+source_dir = "/home/john/Desktop/larissa-kadu-elastic-recap"
+alignment = "../work/larissa_kadu_elastic_recap/clock/alignment.json"
+exclude = []
+window = [2.618, 63.232]
+keyframe_span = [2.618, 63.232]
+keyframe_step = 3.0
+
+[timeline]
+anchor = 0.0
+hz = 30.0
+
+[ingest]
+max_fps = 30
+
+[sync]
+required = true
+
+[dance]
+level = "professional"
+category = "lesson"
+soundtrack = false
+
+[consent]
+owner_attested = true
+
+[dancers.lead]
+name = "Kadu"
+pid = 1
+stature_m = 1.727
+shoe_sole_m = 0.025
+description = "Kadu (lead)"
+
+[dancers.follow]
+name = "Larissa"
+pid = 2
+stature_m = 1.651
+shoe_sole_m = 0.025
+description = "Larissa (follow)"
+
+[cameras]
+map = { link_min_inliers = 40, init_min_inliers = 40, shared_intrinsics = ["01", "02"] }
+
+[cameras."01"]
+file = "20261204_175558.mp4"
+mount = "handheld"
+zoom = false
+source = "auto"
+
+[cameras."02"]
+file = "IMG_2933.MOV"
+mount = "handheld"
+zoom = false
+source = "auto"
+
+[cameras."03"]
+file = "PXL_20261205_005531529.mp4"
+mount = "handheld"
+zoom = true
+source = "auto"

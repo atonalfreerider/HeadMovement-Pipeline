@@ -1,0 +1,61 @@
+# John & Larissa Private Lesson Recap Part 1: John + Larissa (0..126.5s on C920 reference clock)
+name = "john_larissa_recap_p1"
+source_dir = "/home/john/Desktop/john-larissa-recap"
+alignment = "../work/john_larissa_recap_p1/clock/alignment.json"
+exclude = []
+window = [0.0, 126.5]
+keyframe_span = [0.0, 126.5]
+keyframe_step = 4.0
+
+[timeline]
+anchor = 0.0
+hz = 30.0
+
+[ingest]
+max_fps = 30
+
+[sync]
+required = true
+
+[dance]
+level = "professional"
+category = "lesson"
+soundtrack = false
+
+[consent]
+owner_attested = true
+
+[export]
+smplx_dir = "smplx_k2"
+
+[dancers.lead]
+name = "John"
+pid = 1
+stature_m = 1.803
+shoe_sole_m = 0.025
+description = "John (lead): olive/tan short-sleeve button-up shirt, black joggers, white sneakers, black baseball cap"
+
+[dancers.follow]
+name = "Larissa"
+pid = 2
+stature_m = 1.651
+shoe_sole_m = 0.025
+description = "Larissa (follow): cream knit long-sleeve sweater, black wide-leg pants, long bright red hair"
+
+[cameras."01"]
+file = "20261205-190643-C920.mkv"
+mount = "tripod"
+zoom = false
+source = "auto"
+
+[cameras."02"]
+file = "20261205-190643-C922.mkv"
+mount = "tripod"
+zoom = false
+source = "auto"
+
+[cameras."03"]
+file = "PXL_20261206_030645961.mp4"
+mount = "handheld"
+zoom = true
+source = "auto"

@@ -1,0 +1,63 @@
+# Larissa & Kadu Elastic Demo (2026-12-04, new room — shared with recap, 4 cameras)
+name = "larissa_kadu_elastic_demo"
+source_dir = "/home/john/Desktop/larissa-kadu-elastic-demo"
+alignment = "../work/larissa_kadu_elastic_demo/clock/alignment.json"
+exclude = []
+window = [4.12, 172.14]
+keyframe_span = [4.12, 172.14]
+keyframe_step = 4.0
+
+[timeline]
+anchor = 0.0
+hz = 30.0
+
+[ingest]
+max_fps = 30
+
+[sync]
+required = true
+
+[dance]
+level = "professional"
+category = "demo"
+
+[consent]
+owner_attested = true
+
+[dancers.lead]
+name = "Kadu"
+pid = 1
+stature_m = 1.727
+shoe_sole_m = 0.025
+description = "Kadu (lead)"
+
+[dancers.follow]
+name = "Larissa"
+pid = 2
+stature_m = 1.651
+shoe_sole_m = 0.025
+description = "Larissa (follow)"
+
+[cameras."01"]
+file = "20261204_175829.mp4"
+mount = "handheld"
+zoom = true
+source = "auto"
+
+[cameras."02"]
+file = "IMG_2935.MOV"
+mount = "handheld"
+zoom = true
+source = "auto"
+
+[cameras."03"]
+file = "PXL_20261205_005827777.mp4"
+mount = "handheld"
+zoom = true
+source = "auto"
+
+[cameras."04"]
+file = "VID_20261204_181052.mp4"
+mount = "handheld"
+zoom = true
+source = "auto"

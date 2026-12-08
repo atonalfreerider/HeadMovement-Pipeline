@@ -1,0 +1,61 @@
+# John & Larissa Private Lesson Recap Part 2: Kadu + Larissa (127.5s..end on C920 reference clock; John watching on left)
+name = "john_larissa_recap_p2"
+source_dir = "/home/john/Desktop/john-larissa-recap"
+alignment = "../work/john_larissa_recap_p2/clock/alignment.json"
+exclude = []
+window = [127.5, 177.0]
+keyframe_span = [127.5, 177.0]
+keyframe_step = 3.0
+
+[timeline]
+anchor = 0.0
+hz = 30.0
+
+[ingest]
+max_fps = 30
+
+[sync]
+required = true
+
+[dance]
+level = "professional"
+category = "lesson"
+soundtrack = false
+
+[consent]
+owner_attested = true
+
+[export]
+smplx_dir = "smplx_k2"
+
+[dancers.lead]
+name = "Kadu"
+pid = 1
+stature_m = 1.727
+shoe_sole_m = 0.025
+description = "Kadu (lead): white short-sleeve shirt, black pants, shaved head"
+
+[dancers.follow]
+name = "Larissa"
+pid = 2
+stature_m = 1.651
+shoe_sole_m = 0.025
+description = "Larissa (follow): cream knit long-sleeve sweater, black wide-leg pants, long bright red hair"
+
+[cameras."01"]
+file = "20261205-190643-C920.mkv"
+mount = "tripod"
+zoom = false
+source = "auto"
+
+[cameras."02"]
+file = "20261205-190643-C922.mkv"
+mount = "tripod"
+zoom = false
+source = "auto"
+
+[cameras."03"]
+file = "PXL_20261206_030645961.mp4"
+mount = "handheld"
+zoom = true
+source = "auto"

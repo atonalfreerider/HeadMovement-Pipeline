@@ -1,0 +1,60 @@
+# Larissa & Kadu Head Movement Demo (2026-12-05, 3 cameras)
+name = "larissa_kadu_head_demo"
+source_dir = "/home/john/Desktop/larissa-kadu-head-demo"
+alignment = "../work/larissa_kadu_head_demo/clock/alignment.json"
+exclude = []
+window = [0.0, 200.0]
+keyframe_span = [0.0, 200.0]
+keyframe_step = 4.0
+
+[timeline]
+anchor = 0.0
+hz = 30.0
+
+[ingest]
+max_fps = 30
+
+[sync]
+required = true
+
+[dance]
+level = "professional"
+category = "demo"
+
+[consent]
+owner_attested = true
+
+[export]
+smplx_dir = "smplx_k2"
+
+[dancers.lead]
+name = "Kadu"
+pid = 1
+stature_m = 1.727
+shoe_sole_m = 0.025
+description = "Kadu (lead): white short-sleeve shirt, black pants, shaved head"
+
+[dancers.follow]
+name = "Larissa"
+pid = 2
+stature_m = 1.651
+shoe_sole_m = 0.025
+description = "Larissa (follow): cream knit long-sleeve sweater, black wide-leg pants, long red hair"
+
+[cameras."01"]
+file = "PXL_20261205_195221039.TS.mp4"
+mount = "handheld"
+zoom = true
+source = "auto"
+
+[cameras."02"]
+file = "PXL_20261205_195228832.TS.mp4"
+mount = "handheld"
+zoom = true
+source = "auto"
+
+[cameras."03"]
+file = "PXL_20261205_195237375.mp4"
+mount = "handheld"
+zoom = true
+source = "auto"
