@@ -277,7 +277,18 @@ def build(plan_path: Path, install: bool) -> Path:
         if cam.get("mode") in POV_MODES:
             layers["avatars_fade_with_video"] = True     # no splats over real footage: skeletons only
         layers.update(sh.get("layers", {}))
-        if cam.get("mode") == "fly_to_camera" and cam.get("hold_s") == "auto":   # the POV holds for the rest of the shot
+        fw = cam.pop("fade_out_at_word", None)
+        if cam.get("mode") == "fly_to_camera" and fw:
+            # v6 ("removes the background" should show the background disappear): the POV's video fades out on a narration word and the
+            # eye stays at the lens (pull_back_s 0) - the rest of the shot is the splats from the phone's point of view
+            pl = next(p for p in placed if p["id"] == fw["line"] and p["shot"] == sh["id"])
+            wt = pl["film_start"] + next(s_ for w_, s_, e_ in lines[fw["line"]]["words"] if w_.strip(".,!?").lower() == fw["word"].lower())
+            wt += float(fw.get("offset_s", 0.0))
+            cam["fade_out_s"] = float(fw.get("fade_s", 1.0))
+            cam["pull_back_s"] = 0.0
+            cam["hold_s"] = round(max(0.2, wt - f0 - float(cam.get("fly_s", 0.0)) - float(cam.get("fade_in_s", 0.0))), 3)
+            print(f"  {sh['id']}: video fades out at {fw['word']!r} (film {wt:.2f} s) over {cam['fade_out_s']} s", flush=True)
+        elif cam.get("mode") == "fly_to_camera" and cam.get("hold_s") == "auto":   # the POV holds for the rest of the shot
             cam["hold_s"] = round(max(0.5, (f1 - f0) - sum(float(cam.get(k, 0.0)) for k in ("fly_s", "fade_in_s", "fade_out_s", "pull_back_s"))), 3)
         if cam.get("mode") == "fly_to_camera" and cam.get("crop", True) is not False and not isinstance(cam.get("crop"), dict):
             cr = pov_crop(pd, str(cam["camera"]), sh["dance_span"][0] - 1.0, sh["dance_span"][1] + 1.0, plan.get("pov_crop", {}))
@@ -315,6 +326,7 @@ def build(plan_path: Path, install: bool) -> Path:
         "avatar_opacity": float(plan.get("avatar_opacity", 1.0)),
         "presets": {"vertical": {"width": 1080, "height": 1920, "fps": 30, "safe": {"top_frac": 0.14, "bottom_frac": 0.2}}},
         "segments": segs, "chapters": chapters, "post_inserts": inserts,
+        **({"camera_names": plan["camera_names"]} if plan.get("camera_names") else {}),
         "timeline": {"film_duration_s": round(film_end, 3), "dance_span_s": round(dance_hi - dance_lo, 3), "inserts": [],
                      "narration_lines": len(placed)},
     }
@@ -428,10 +440,16 @@ def finish(plan_path: Path, recording: Path, out: Path | None) -> Path:
     fc, last = [], "[0:v]"
     for k, i in enumerate(ins, 1):
         f0, f1 = i["film"]
+        # back to back with the next insert (John v5 review, 1:00: the 3D flashed between the Kadu clip and Larissa's): this clip stays
+        # opaque xf longer, under the next one's fade-in - a direct cross-fade, no dip to the recording between two recap clips
+        joined = k < len(ins) and ins[k]["film"][0] - f1 < 0.05
+        if joined:
+            f1 = f1 + xf
         L = f1 - f0
+        fade_out = "" if joined else f",fade=t=out:st={L - xf:.3f}:d={xf}:alpha=1"
         fc.append(f"[{k}:v]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},format=yuva420p,"
                   f"tpad=stop_mode=clone:stop_duration=3,trim=duration={L:.3f},"
-                  f"fade=t=in:st=0:d={xf}:alpha=1,fade=t=out:st={L - xf:.3f}:d={xf}:alpha=1,setpts=PTS-STARTPTS+{f0:.3f}/TB[i{k}]")
+                  f"fade=t=in:st=0:d={xf}:alpha=1{fade_out},setpts=PTS-STARTPTS+{f0:.3f}/TB[i{k}]")
         fc.append(f"{last}[i{k}]overlay=0:0:eof_action=pass:enable='between(t,{f0:.3f},{f1:.3f})'[v{k}]")
         last = f"[v{k}]"
     caps = _caption_filters(chunks, W, H, tmp)

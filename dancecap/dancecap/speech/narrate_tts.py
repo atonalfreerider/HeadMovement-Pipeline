@@ -64,11 +64,15 @@ def _words(al: dict) -> list[dict]:
 
 def synth(vid: str, line: dict, out: Path, prev: str | None, nxt: str | None) -> dict:
     settings = {**SETTINGS, **line.get("settings", {})}
-    h = hashlib.sha1(json.dumps([vid, MODEL, settings, line["text"]], sort_keys=True).encode()).hexdigest()[:16]
+    # "say": what the voice speaks when it differs from the caption text (a respelling for stress or a vowel: "Kadú" for ka-DOO); the
+    # words keep the caption's spelling when both have the same word count. "take": a new number re-synthesises an unchanged line
+    say = line.get("say", line["text"])
+    key = [vid, MODEL, settings, line["text"]] + ([say] if say != line["text"] else []) + ([line["take"]] if line.get("take") else [])
+    h = hashlib.sha1(json.dumps(key, sort_keys=True).encode()).hexdigest()[:16]
     wj = out / f"{line['id']}.words.json"
     if wj.exists() and json.loads(wj.read_text()).get("hash") == h and (out / f"{line['id']}.wav").exists():
         return json.loads(wj.read_text())
-    body = {"text": line["text"], "model_id": MODEL, "voice_settings": settings}
+    body = {"text": say, "model_id": MODEL, "voice_settings": settings}
     if prev:
         body["previous_text"] = prev
     if nxt:
@@ -79,6 +83,10 @@ def synth(vid: str, line: dict, out: Path, prev: str | None, nxt: str | None) ->
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(mp3), "-ar", "48000", "-ac", "1", str(out / f"{line['id']}.wav")], check=True)
     mp3.unlink()
     words = _words(d.get("normalized_alignment") or d["alignment"])
+    shown = line["text"].split()
+    if say != line["text"] and len(shown) == len(words):
+        for w, t in zip(words, shown):
+            w["text"] = t
     dur = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0",
                                 str(out / f"{line['id']}.wav")], capture_output=True, text=True).stdout.strip())
     rec = {"id": line["id"], "text": line["text"], "hash": h, "duration_s": round(dur, 3), "words": words}
@@ -102,8 +110,8 @@ def main() -> None:
     for i, ln in enumerate(lines):
         if a.only and ln["id"] not in a.only:
             continue
-        prev = lines[i - 1]["text"] if i else None
-        nxt = lines[i + 1]["text"] if i + 1 < len(lines) else None
+        prev = lines[i - 1].get("say", lines[i - 1]["text"]) if i else None
+        nxt = lines[i + 1].get("say", lines[i + 1]["text"]) if i + 1 < len(lines) else None
         r = synth(vid, ln, out, prev, nxt)
         recs.append({k: r[k] for k in ("id", "text", "duration_s")})
         print(f"{r['id']}: {r['duration_s']:.2f}s  {len(r['words'])} words")
