@@ -341,7 +341,8 @@ def crop_track(ph: PhoneData, a: float, b: float, cfg: PovCfg | None = None) -> 
     sg = cfg.smooth_s / cfg.step_s
     cx_f, cy_f, hh, ww = (_smooth(v, sg) for v in (cx_f, cy_f, hh, ww))
     zmax = max(1.0, min(cfg.max_zoom, cfg.max_upscale * fh / cfg.out_h))
-    z0 = np.clip(cfg.fill / np.maximum(hh, 0.05), 1.0, zmax)
+    zlo = min(1.0, cfg.min_zoom)                              # min_zoom < 1: the view may be wider than the frame (letterboxed video) when the couple is wider than the 9:16 window
+    z0 = np.clip(cfg.fill / np.maximum(hh, 0.05), zlo, zmax)
     # room to put the teachers `top` from the top of the view: the view (1 / zoom of the frame) must fit between the frame's top and bottom with the
     # box centre at that height; when it does not (a phone that already fills with them) the zoom grows, but never so far that the box fills more
     # than `max_fill` of the view (the feet under the captions are better than a cut-off head)
@@ -368,7 +369,7 @@ def crop_track(ph: PhoneData, a: float, b: float, cfg: PovCfg | None = None) -> 
             break
     z, cxv, cyv, ins = best
     return {"t0": round(float(t[0]), 3), "dt": cfg.step_s, "cx": [round(float(v), 4) for v in (cxv - 0.5) * 2.0],
-            "cy": [round(float(v), 4) for v in (0.5 - cyv) * 2.0], "zoom": [round(float(v), 3) for v in z], "inside": round(ins, 3),
+            "cy": [round(float(v), 4) for v in (0.5 - cyv) * 2.0], "zoom": [round(float(v), 3) for v in z], "inside": round(ins, 3), **({"zmin": cfg.min_zoom} if cfg.min_zoom < 1.0 else {}),
             "zoom_median": round(float(np.median(z)), 3)}
 
 
