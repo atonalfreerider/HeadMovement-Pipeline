@@ -95,10 +95,34 @@ def load_lines(plan: dict, root: Path) -> dict:
     return out
 
 
+def layout_timed(plan: dict, lines: dict) -> tuple[list[dict], list[dict]]:
+    """TIMED plans (a recorded class: the teachers' sentences stay where they were spoken): every shot gives its dance span
+    "dance": [d0, d1] (consecutive shots tile the dance clock) and its "speed"; a line with "t" (the dance time of its first
+    sample, plan.clips[].t) is placed at its shot's film start + (t - d0) / speed. Speech never sits in a slow shot (checked)."""
+    shots, placed, film = [], [], 0.0
+    for sh in plan["shots"]:
+        d0, d1 = (float(x) for x in sh["dance"])
+        speed = float(sh.get("speed", 1.0))
+        length = (d1 - d0) / speed
+        shots.append({**sh, "film": [round(film, 3), round(film + length, 3)], "dance_span": [round(d0, 3), round(d1, 3)], "speed": speed})
+        film += length
+    for c in plan.get("clips", []):
+        t = float(c["t"])
+        sh = next((x for x in shots if x["dance_span"][0] - 1e-6 <= t < x["dance_span"][1]), None)
+        if sh is None:
+            raise SystemExit(f"[film_story] clip {c['id']} at dance time {t:.2f} is outside every shot")
+        if abs(sh["speed"] - 1.0) > 1e-6:
+            raise SystemExit(f"[film_story] clip {c['id']} (t {t:.2f}) sits in slow-motion shot {sh['id']}: speech must stay at 1x")
+        placed.append({"id": c["id"], "film_start": round(sh["film"][0] + (t - sh["dance_span"][0]), 3), "shot": sh["id"]})
+    return shots, sorted(placed, key=lambda p: p["film_start"])
+
+
 def layout(plan: dict, lines: dict) -> tuple[list[dict], list[dict]]:
     """shots with film/dance spans + placed narration [{id, film_start, ...}]"""
+    if plan.get("timed"):
+        return layout_timed(plan, lines)
     gap, lead = float(plan.get("gap_s", 0.45)), float(plan.get("lead_in_s", 0.6))
-    film, dance_next = 0.0, float(plan["dance_start"])
+    film, dance_next = 0.0, float(plan["dance_start"])   # (timed plans use layout_timed)
     shots, placed = [], []
     for sh in plan["shots"]:
         speed = float(sh.get("speed", 1.0))
@@ -118,15 +142,15 @@ def layout(plan: dict, lines: dict) -> tuple[list[dict], list[dict]]:
     return shots, placed
 
 
-def caption_chunks(lid: str, words: list, start: float, speaker: str, colour: str | None) -> list[dict]:
+def caption_chunks(lid: str, words: list, start: float, speaker: str, colour: str | None, cap_chars: int = CAP_CHARS, cap_lines: int = CAP_LINES) -> list[dict]:
     """greedy 9:16 chunks: words fill lines of <= CAP_CHARS characters, CAP_LINES lines per chunk; times in film seconds"""
     groups, cur, lines_, line = [], [], [], ""
     for w, s, e in words:
         cand = (line + " " + w).strip()
-        if len(cand) > CAP_CHARS and line:
+        if len(cand) > cap_chars and line:
             lines_.append(line)
             line = w
-            if len(lines_) == CAP_LINES:
+            if len(lines_) == cap_lines:
                 groups.append((cur, lines_))
                 cur, lines_ = [], []
         else:
@@ -155,12 +179,12 @@ def active_rms(x: np.ndarray) -> float:
 
 
 def build_mix(plan: dict, root: Path, shots: list, placed: list, lines: dict, film_end: float) -> np.ndarray:
-    song = read_wav((root / plan["music"]).resolve())
-    t2a = float(plan["time_to_audio"])
+    song = read_wav((root / plan["music"]).resolve()) if plan.get("music") else None
+    t2a = float(plan.get("time_to_audio", 0.0))
     n = int(round(film_end * SR))
     music = np.zeros((n, 2), np.float32)
     xf = int(0.35 * SR)
-    for sh in shots:
+    for sh in shots if song is not None else []:
         f0, f1 = (int(round(x * SR)) for x in sh["film"])
         a0 = int(round((sh["dance_span"][0] + t2a) * SR))
         seg = song[max(a0, 0): max(a0, 0) + (f1 - f0) + xf]   # 1x: locked; slow: free-running bed from the shot's dance start
@@ -194,6 +218,8 @@ def build_mix(plan: dict, root: Path, shots: list, placed: list, lines: dict, fi
     g_music[-fo:] *= np.linspace(1, 0, fo)
     mix = music * g_music[:, None] + voice * float(plan.get("voice_gain", 1.0))
     peak = float(np.abs(mix).max()) or 1.0
+    if plan.get("timed"):    # the class voices only: -16 LUFS-ish speech level instead of peak-normalising a quiet track
+        return (mix * min(0.89 / peak, 4.0)).astype(np.float32)
     return (mix * (0.89 / peak)).astype(np.float32)
 
 
@@ -212,11 +238,54 @@ class _PovData:
         self.delta = {c: (float(v.get("delta", 0.0)) if v.get("use", True) else 0.0) for c, v in offs.items()}
         self.cache = {}
 
+    def _from_fit(self, cam: str):
+        """no per-camera detections on this machine: the dancers' union box from the take's 3D fit projected into the (static) camera -
+        both dancers, a dancer marked `absent` (not measured / off screen) left out"""
+        from .recap_pov import PhoneData
+        import json as _j
+        try:
+            smd = "smplx_pin" if (self.work / "smplx_pin").exists() else "smplx_k2arm"
+            L = np.load(self.work / smd / "lead.npz", allow_pickle=True)
+            F = np.load(self.work / smd / "follow.npz", allow_pickle=True)
+            c = np.load(self.work / "cameras" / f"{cam}.npz", allow_pickle=True)
+            sim = _j.loads((self.work / "cameras" / "world_from_sfm.json").read_text())
+        except Exception:
+            return None
+        sc, Rw, tw = float(sim["s"]), np.asarray(sim["R"], float), np.asarray(sim["t"], float)
+        R = (np.asarray(c["R"], float) @ Rw.T)[0]
+        tv = (sc * np.asarray(c["tvec"], float) - np.einsum("fij,j->fi", np.asarray(c["R"], float) @ Rw.T, tw))[0]
+        K = np.asarray(c["K"], float)[0]
+        Wd, Hd = (2 * K[0, 2], 2 * K[1, 2])
+        tt = np.asarray(F["t"], float)
+        absent = np.asarray(L["absent"], bool) if "absent" in L.files else np.zeros(len(tt), bool)
+        LJ, FJ = np.asarray(L["joints"]), np.asarray(F["joints"])
+        step = 5                                                     # 6 Hz is plenty for a smoothed crop
+        idx = np.arange(0, len(tt), step)
+        box = np.zeros((len(idx), 4))
+        ok = np.zeros(len(idx), bool)
+        for n, i in enumerate(idx):
+            pts = [FJ[i][:22]]
+            if not absent[i]:
+                pts.append(LJ[i][:22])
+            P = np.concatenate(pts, axis=0)
+            pc = P @ R.T + tv
+            if (pc[:, 2] <= 0.1).any():
+                continue
+            uv = pc[:, :2] / pc[:, 2:3] * np.array([K[0, 0], K[1, 1]]) + np.array([K[0, 2], K[1, 2]])
+            pad = 0.012 * Wd
+            box[n] = [(uv[:, 0].min() - pad) / Wd, (uv[:, 1].min() - pad - 0.07 * Hd) / Hd, (uv[:, 0].max() + pad) / Wd, (uv[:, 1].max() + pad) / Hd]
+            ok[n] = True
+        return PhoneData(cam=cam, t=tt[idx], ok=ok, box=np.clip(box, 0.0, 1.0), size=(int(Wd), int(Hd)))
+
     def phone(self, cam: str):
         from .recap_pov import PhoneData
         if cam in self.cache:
             return self.cache[cam]
         ph = None
+        if cam not in self.roles:
+            ph = self._from_fit(cam)
+            self.cache[cam] = ph
+            return ph
         if cam in self.roles:
             fj = json.loads((self.work / "frames" / cam / "frames.json").read_text())
             W, H = int(fj["width"]), int(fj["height"])
@@ -324,7 +393,8 @@ def build(plan_path: Path, install: bool) -> Path:
         "created": "generated by dancecap.film_story (python -m dancecap.film_story build <plan.json>): edit the plan, not this file",
         "audio": {"film_mix": f"audio/{name}_mix.wav"},
         "avatar_opacity": float(plan.get("avatar_opacity", 1.0)),
-        "presets": {"vertical": {"width": 1080, "height": 1920, "fps": 30, "safe": {"top_frac": 0.14, "bottom_frac": 0.2}}},
+        "presets": {"vertical": {"width": 1080, "height": 1920, "fps": 30, "safe": {"top_frac": 0.14, "bottom_frac": 0.2}},
+                    "horizontal": {"width": 1920, "height": 1080, "fps": 30, "safe": {"top_frac": 0.1, "bottom_frac": 0.2}, "legend_scale": 1.5}},
         "segments": segs, "chapters": chapters, "post_inserts": inserts,
         **({"camera_names": plan["camera_names"]} if plan.get("camera_names") else {}),
         "timeline": {"film_duration_s": round(film_end, 3), "dance_span_s": round(dance_hi - dance_lo, 3), "inserts": [],
@@ -334,7 +404,7 @@ def build(plan_path: Path, install: bool) -> Path:
     (out / "direction.json").write_text(json.dumps(direction, indent=1))
 
     colours = plan.get("speakers", {})
-    tl_lines, chunks = [], []
+    tl_lines, chunks, chunks_h = [], [], []
     for p in placed:
         ln = lines[p["id"]]
         st = p["film_start"]
@@ -342,8 +412,9 @@ def build(plan_path: Path, install: bool) -> Path:
                          "clip_start": st, "clip_end": round(st + ln["dur"], 3), "film_start": st,
                          "speech_end": round(st + (ln["words"][-1][2] if ln["words"] else ln["dur"]), 3)})
         chunks += caption_chunks(p["id"], ln["words"], st, ln["speaker"], colours.get(ln["speaker"]))
+        chunks_h += caption_chunks(p["id"], ln["words"], st, ln["speaker"], colours.get(ln["speaker"]), 36, 2)
     timeline = {"direction": name, "voice": plan.get("voice", ""), "model": plan.get("voice_model", ""), "lines": tl_lines,
-                "captions": {"vertical": chunks}}
+                "captions": {"vertical": chunks, "horizontal": chunks_h}}
     (out / "narration").mkdir(exist_ok=True)
     (out / "narration" / "timeline.json").write_text(json.dumps(timeline, indent=1))
 
