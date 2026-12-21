@@ -1,0 +1,221 @@
+{
+ "schema": "dancecap.pod_job/1",
+ "name": "wt_mamma",
+ "take": "larissa_kadu_38_mono06",
+ "max_minutes": 172.0,
+ "min_vram_gb": 24,
+ "needs": [
+  "mamma"
+ ],
+ "inputs": [
+  "dancecap/work/larissa_kadu_38_mono06/mamma/prepare.json",
+  "dancecap/work/larissa_kadu_38_mono06/mamma/mono_init.npz",
+  "dancecap/work/larissa_kadu_38_mono06/mamma/stature.json",
+  "dancecap/work/larissa_kadu_38_mono06/mamma/prior_3db.npz",
+  "dancecap/work/larissa_kadu_38_mono06/mamma/wt_points_s42.npz",
+  "dancecap/work/larissa_kadu_38_mono06/mamma/ma3d_config_c3db.yaml",
+  "dancecap/work/larissa_kadu_38_mono06/mamma/ma3d_config_wt1.yaml",
+  "dancecap/work/larissa_kadu_38_mono06/mamma/ma3d_config_wt1raw.yaml",
+  "dancecap/work/larissa_kadu_38_mono06/mamma/ma3d_config_wtonly.yaml",
+  "dancecap/work/larissa_kadu_38_mono06/mamma/ma3d_config_wt_smoke.yaml",
+  "dancecap/work/larissa_kadu_38_mono06/mamma/ma_2d/larissa_kadu_38_mono06_m06/",
+  "dancecap/work/larissa_kadu_38_mono06/mamma/ma_cap/larissa_kadu_38_mono06_m06/",
+  "dancecap/work/larissa_kadu_38_mono06_w44/mamma/prepare.json",
+  "dancecap/work/larissa_kadu_38_mono06_w44/mamma/mono_init.npz",
+  "dancecap/work/larissa_kadu_38_mono06_w44/mamma/stature.json",
+  "dancecap/work/larissa_kadu_38_mono06_w44/mamma/prior_3db.npz",
+  "dancecap/work/larissa_kadu_38_mono06_w44/mamma/wt_points_s42.npz",
+  "dancecap/work/larissa_kadu_38_mono06_w44/mamma/ma3d_config_c3db.yaml",
+  "dancecap/work/larissa_kadu_38_mono06_w44/mamma/ma3d_config_wt1.yaml",
+  "dancecap/work/larissa_kadu_38_mono06_w44/mamma/ma_2d/larissa_kadu_38_mono06_w44_m06/",
+  "dancecap/work/larissa_kadu_38_mono06_w44/mamma/ma_cap/larissa_kadu_38_mono06_w44_m06/"
+ ],
+ "env": {
+  "DANCECAP_POD": "1",
+  "PYOPENGL_PLATFORM": "egl",
+  "MAMMA_MONO": "1"
+ },
+ "cwd": "dancecap",
+ "exclude": [
+  "dancecap/work/runpod/pywheels",
+  "dancecap/work/runpod/wheelhouse",
+  "mamma/data/body_models/smplx_locked_head/smplx/SMPLX_MALE.npz",
+  "mamma/data/body_models/smplx_locked_head/smplx/SMPLX_FEMALE.npz"
+ ],
+ "setup": [
+  "for g in MALE FEMALE; do ln -sf SMPLX_NEUTRAL.npz /workspace/HeadMovement/mamma/data/body_models/smplx_locked_head/smplx/SMPLX_$g.npz; done; nvidia-smi --query-gpu=name,memory.total --format=csv"
+ ],
+ "commands": [
+  {
+   "name": "fit_wt_smoke",
+   "cmd": "unset MAMMA_POSE_PRIOR MAMMA_POSE_PRIOR_INIT MAMMA_WT_POINTS MAMMA_WT_POINTS_SCALE MAMMA_WT_POINTS_SIGMA MAMMA_WT_POINTS_MARGIN MAMMA_WT_POINTS_CORR MAMMA_FACING_HINT MAMMA_INIT_BETAS MAMMA_FREEZE_BETAS; export MAMMA_MONO_INIT=/workspace/HeadMovement/dancecap/work/larissa_kadu_38_mono06/mamma/mono_init.npz MAMMA_STATURE=/workspace/HeadMovement/dancecap/work/larissa_kadu_38_mono06/mamma/stature.json MAMMA_POSE_PRIOR=/workspace/HeadMovement/dancecap/work/larissa_kadu_38_mono06/mamma/prior_3db.npz MAMMA_WT_POINTS=/workspace/HeadMovement/dancecap/work/larissa_kadu_38_mono06/mamma/wt_points_s42.npz MAMMA_WT_POINTS_SCALE=window; python -m dancecap mamma fit larissa_kadu_38_mono06 --tag wt_smoke",
+   "timeout_min": 12
+  },
+  {
+   "name": "fit_c3db",
+   "cmd": "k=$(cat /workspace/.dancecap_kill_at 2>/dev/null | tr -dc 0-9); if [ -n \"$k\" ]; then left=$(( k - $(date +%s) )); if [ $left -lt 1800 ]; then echo \"[wt_mamma] fit_c3db SKIPPED: $(( left / 60 )) min left before the pod's kill switch, 30 min needed (its timeout + pack)\"; exit 75; fi; fi; unset MAMMA_POSE_PRIOR MAMMA_POSE_PRIOR_INIT MAMMA_WT_POINTS MAMMA_WT_POINTS_SCALE MAMMA_WT_POINTS_SIGMA MAMMA_WT_POINTS_MARGIN MAMMA_WT_POINTS_CORR MAMMA_FACING_HINT MAMMA_INIT_BETAS MAMMA_FREEZE_BETAS; export MAMMA_MONO_INIT=/workspace/HeadMovement/dancecap/work/larissa_kadu_38_mono06/mamma/mono_init.npz MAMMA_STATURE=/workspace/HeadMovement/dancecap/work/larissa_kadu_38_mono06/mamma/stature.json MAMMA_POSE_PRIOR=/workspace/HeadMovement/dancecap/work/larissa_kadu_38_mono06/mamma/prior_3db.npz; python -m dancecap mamma fit larissa_kadu_38_mono06 --tag c3db",
+   "timeout_min": 25,
+   "optional": true
+  },
+  {
+   "name": "fit_wt1",
+   "cmd": "k=$(cat /workspace/.dancecap_kill_at 2>/dev/null | tr -dc 0-9); if [ -n \"$k\" ]; then left=$(( k - $(date +%s) )); if [ $left -lt 1800 ]; then echo \"[wt_mamma] fit_wt1 SKIPPED: $(( left / 60 )) min left before the pod's kill switch, 30 min needed (its timeout + pack)\"; exit 75; fi; fi; unset MAMMA_POSE_PRIOR MAMMA_POSE_PRIOR_INIT MAMMA_WT_POINTS MAMMA_WT_POINTS_SCALE MAMMA_WT_POINTS_SIGMA MAMMA_WT_POINTS_MARGIN MAMMA_WT_POINTS_CORR MAMMA_FACING_HINT MAMMA_INIT_BETAS MAMMA_FREEZE_BETAS; export MAMMA_MONO_INIT=/workspace/HeadMovement/dancecap/work/larissa_kadu_38_mono06/mamma/mono_init.npz MAMMA_STATURE=/workspace/HeadMovement/dancecap/work/larissa_kadu_38_mono06/mamma/stature.json MAMMA_POSE_PRIOR=/workspace/HeadMovement/dancecap/work/larissa_kadu_38_mono06/mamma/prior_3db.npz MAMMA_WT_POINTS=/workspace/HeadMovement/dancecap/work/larissa_kadu_38_mono06/mamma/wt_points_s42.npz MAMMA_WT_POINTS_SCALE=window; python -m dancecap mamma fit larissa_kadu_38_mono06 --tag wt1",
+   "timeout_min": 25,
+   "optional": true
+  },
+  {
+   "name": "fit_c3db_w44",
+   "cmd": "k=$(cat /workspace/.dancecap_kill_at 2>/dev/null | tr -dc 0-9); if [ -n \"$k\" ]; then left=$(( k - $(date +%s) )); if [ $left -lt 1800 ]; then echo \"[wt_mamma] fit_c3db_w44 SKIPPED: $(( left / 60 )) min left before the pod's kill switch, 30 min needed (its timeout + pack)\"; exit 75; fi; fi; unset MAMMA_POSE_PRIOR MAMMA_POSE_PRIOR_INIT MAMMA_WT_POINTS MAMMA_WT_POINTS_SCALE MAMMA_WT_POINTS_SIGMA MAMMA_WT_POINTS_MARGIN MAMMA_WT_POINTS_CORR MAMMA_FACING_HINT MAMMA_INIT_BETAS MAMMA_FREEZE_BETAS; export MAMMA_MONO_INIT=/workspace/HeadMovement/dancecap/work/larissa_kadu_38_mono06_w44/mamma/mono_init.npz MAMMA_STATURE=/workspace/HeadMovement/dancecap/work/larissa_kadu_38_mono06_w44/mamma/stature.json MAMMA_POSE_PRIOR=/workspace/HeadMovement/dancecap/work/larissa_kadu_38_mono06_w44/mamma/prior_3db.npz; python -m dancecap mamma fit larissa_kadu_38_mono06_w44 --tag c3db",
+   "timeout_min": 25,
+   "optional": true
+  },
+  {
+   "name": "fit_wt1_w44",
+   "cmd": "k=$(cat /workspace/.dancecap_kill_at 2>/dev/null | tr -dc 0-9); if [ -n \"$k\" ]; then left=$(( k - $(date +%s) )); if [ $left -lt 1800 ]; then echo \"[wt_mamma] fit_wt1_w44 SKIPPED: $(( left / 60 )) min left before the pod's kill switch, 30 min needed (its timeout + pack)\"; exit 75; fi; fi; unset MAMMA_POSE_PRIOR MAMMA_POSE_PRIOR_INIT MAMMA_WT_POINTS MAMMA_WT_POINTS_SCALE MAMMA_WT_POINTS_SIGMA MAMMA_WT_POINTS_MARGIN MAMMA_WT_POINTS_CORR MAMMA_FACING_HINT MAMMA_INIT_BETAS MAMMA_FREEZE_BETAS; export MAMMA_MONO_INIT=/workspace/HeadMovement/dancecap/work/larissa_kadu_38_mono06_w44/mamma/mono_init.npz MAMMA_STATURE=/workspace/HeadMovement/dancecap/work/larissa_kadu_38_mono06_w44/mamma/stature.json MAMMA_POSE_PRIOR=/workspace/HeadMovement/dancecap/work/larissa_kadu_38_mono06_w44/mamma/prior_3db.npz MAMMA_WT_POINTS=/workspace/HeadMovement/dancecap/work/larissa_kadu_38_mono06_w44/mamma/wt_points_s42.npz MAMMA_WT_POINTS_SCALE=window; python -m dancecap mamma fit larissa_kadu_38_mono06_w44 --tag wt1",
+   "timeout_min": 25,
+   "optional": true
+  },
+  {
+   "name": "fit_c3db_r2",
+   "cmd": "k=$(cat /workspace/.dancecap_kill_at 2>/dev/null | tr -dc 0-9); if [ -n \"$k\" ]; then left=$(( k - $(date +%s) )); if [ $left -lt 1800 ]; then echo \"[wt_mamma] fit_c3db_r2 SKIPPED: $(( left / 60 )) min left before the pod's kill switch, 30 min needed (its timeout + pack)\"; exit 75; fi; fi; unset MAMMA_POSE_PRIOR MAMMA_POSE_PRIOR_INIT MAMMA_WT_POINTS MAMMA_WT_POINTS_SCALE MAMMA_WT_POINTS_SIGMA MAMMA_WT_POINTS_MARGIN MAMMA_WT_POINTS_CORR MAMMA_FACING_HINT MAMMA_INIT_BETAS MAMMA_FREEZE_BETAS; export MAMMA_MONO_INIT=/workspace/HeadMovement/dancecap/work/larissa_kadu_38_mono06/mamma/mono_init.npz MAMMA_STATURE=/workspace/HeadMovement/dancecap/work/larissa_kadu_38_mono06/mamma/stature.json MAMMA_POSE_PRIOR=/workspace/HeadMovement/dancecap/work/larissa_kadu_38_mono06/mamma/prior_3db.npz; python -m dancecap mamma fit larissa_kadu_38_mono06 --tag c3db_r2",
+   "timeout_min": 25,
+   "optional": true
+  },
+  {
+   "name": "fit_wt1_r2",
+   "cmd": "k=$(cat /workspace/.dancecap_kill_at 2>/dev/null | tr -dc 0-9); if [ -n \"$k\" ]; then left=$(( k - $(date +%s) )); if [ $left -lt 1800 ]; then echo \"[wt_mamma] fit_wt1_r2 SKIPPED: $(( left / 60 )) min left before the pod's kill switch, 30 min needed (its timeout + pack)\"; exit 75; fi; fi; unset MAMMA_POSE_PRIOR MAMMA_POSE_PRIOR_INIT MAMMA_WT_POINTS MAMMA_WT_POINTS_SCALE MAMMA_WT_POINTS_SIGMA MAMMA_WT_POINTS_MARGIN MAMMA_WT_POINTS_CORR MAMMA_FACING_HINT MAMMA_INIT_BETAS MAMMA_FREEZE_BETAS; export MAMMA_MONO_INIT=/workspace/HeadMovement/dancecap/work/larissa_kadu_38_mono06/mamma/mono_init.npz MAMMA_STATURE=/workspace/HeadMovement/dancecap/work/larissa_kadu_38_mono06/mamma/stature.json MAMMA_POSE_PRIOR=/workspace/HeadMovement/dancecap/work/larissa_kadu_38_mono06/mamma/prior_3db.npz MAMMA_WT_POINTS=/workspace/HeadMovement/dancecap/work/larissa_kadu_38_mono06/mamma/wt_points_s42.npz MAMMA_WT_POINTS_SCALE=window; python -m dancecap mamma fit larissa_kadu_38_mono06 --tag wt1_r2",
+   "timeout_min": 25,
+   "optional": true
+  },
+  {
+   "name": "fit_c3db_r2_w44",
+   "cmd": "k=$(cat /workspace/.dancecap_kill_at 2>/dev/null | tr -dc 0-9); if [ -n \"$k\" ]; then left=$(( k - $(date +%s) )); if [ $left -lt 1800 ]; then echo \"[wt_mamma] fit_c3db_r2_w44 SKIPPED: $(( left / 60 )) min left before the pod's kill switch, 30 min needed (its timeout + pack)\"; exit 75; fi; fi; unset MAMMA_POSE_PRIOR MAMMA_POSE_PRIOR_INIT MAMMA_WT_POINTS MAMMA_WT_POINTS_SCALE MAMMA_WT_POINTS_SIGMA MAMMA_WT_POINTS_MARGIN MAMMA_WT_POINTS_CORR MAMMA_FACING_HINT MAMMA_INIT_BETAS MAMMA_FREEZE_BETAS; export MAMMA_MONO_INIT=/workspace/HeadMovement/dancecap/work/larissa_kadu_38_mono06_w44/mamma/mono_init.npz MAMMA_STATURE=/workspace/HeadMovement/dancecap/work/larissa_kadu_38_mono06_w44/mamma/stature.json MAMMA_POSE_PRIOR=/workspace/HeadMovement/dancecap/work/larissa_kadu_38_mono06_w44/mamma/prior_3db.npz; python -m dancecap mamma fit larissa_kadu_38_mono06_w44 --tag c3db_r2",
+   "timeout_min": 25,
+   "optional": true
+  },
+  {
+   "name": "fit_wt1_r2_w44",
+   "cmd": "k=$(cat /workspace/.dancecap_kill_at 2>/dev/null | tr -dc 0-9); if [ -n \"$k\" ]; then left=$(( k - $(date +%s) )); if [ $left -lt 1800 ]; then echo \"[wt_mamma] fit_wt1_r2_w44 SKIPPED: $(( left / 60 )) min left before the pod's kill switch, 30 min needed (its timeout + pack)\"; exit 75; fi; fi; unset MAMMA_POSE_PRIOR MAMMA_POSE_PRIOR_INIT MAMMA_WT_POINTS MAMMA_WT_POINTS_SCALE MAMMA_WT_POINTS_SIGMA MAMMA_WT_POINTS_MARGIN MAMMA_WT_POINTS_CORR MAMMA_FACING_HINT MAMMA_INIT_BETAS MAMMA_FREEZE_BETAS; export MAMMA_MONO_INIT=/workspace/HeadMovement/dancecap/work/larissa_kadu_38_mono06_w44/mamma/mono_init.npz MAMMA_STATURE=/workspace/HeadMovement/dancecap/work/larissa_kadu_38_mono06_w44/mamma/stature.json MAMMA_POSE_PRIOR=/workspace/HeadMovement/dancecap/work/larissa_kadu_38_mono06_w44/mamma/prior_3db.npz MAMMA_WT_POINTS=/workspace/HeadMovement/dancecap/work/larissa_kadu_38_mono06_w44/mamma/wt_points_s42.npz MAMMA_WT_POINTS_SCALE=window; python -m dancecap mamma fit larissa_kadu_38_mono06_w44 --tag wt1_r2",
+   "timeout_min": 25,
+   "optional": true
+  },
+  {
+   "name": "fit_c3db_r3",
+   "cmd": "k=$(cat /workspace/.dancecap_kill_at 2>/dev/null | tr -dc 0-9); if [ -n \"$k\" ]; then left=$(( k - $(date +%s) )); if [ $left -lt 1800 ]; then echo \"[wt_mamma] fit_c3db_r3 SKIPPED: $(( left / 60 )) min left before the pod's kill switch, 30 min needed (its timeout + pack)\"; exit 75; fi; fi; unset MAMMA_POSE_PRIOR MAMMA_POSE_PRIOR_INIT MAMMA_WT_POINTS MAMMA_WT_POINTS_SCALE MAMMA_WT_POINTS_SIGMA MAMMA_WT_POINTS_MARGIN MAMMA_WT_POINTS_CORR MAMMA_FACING_HINT MAMMA_INIT_BETAS MAMMA_FREEZE_BETAS; export MAMMA_MONO_INIT=/workspace/HeadMovement/dancecap/work/larissa_kadu_38_mono06/mamma/mono_init.npz MAMMA_STATURE=/workspace/HeadMovement/dancecap/work/larissa_kadu_38_mono06/mamma/stature.json MAMMA_POSE_PRIOR=/workspace/HeadMovement/dancecap/work/larissa_kadu_38_mono06/mamma/prior_3db.npz; python -m dancecap mamma fit larissa_kadu_38_mono06 --tag c3db_r3",
+   "timeout_min": 25,
+   "optional": true
+  },
+  {
+   "name": "fit_wt1_r3",
+   "cmd": "k=$(cat /workspace/.dancecap_kill_at 2>/dev/null | tr -dc 0-9); if [ -n \"$k\" ]; then left=$(( k - $(date +%s) )); if [ $left -lt 1800 ]; then echo \"[wt_mamma] fit_wt1_r3 SKIPPED: $(( left / 60 )) min left before the pod's kill switch, 30 min needed (its timeout + pack)\"; exit 75; fi; fi; unset MAMMA_POSE_PRIOR MAMMA_POSE_PRIOR_INIT MAMMA_WT_POINTS MAMMA_WT_POINTS_SCALE MAMMA_WT_POINTS_SIGMA MAMMA_WT_POINTS_MARGIN MAMMA_WT_POINTS_CORR MAMMA_FACING_HINT MAMMA_INIT_BETAS MAMMA_FREEZE_BETAS; export MAMMA_MONO_INIT=/workspace/HeadMovement/dancecap/work/larissa_kadu_38_mono06/mamma/mono_init.npz MAMMA_STATURE=/workspace/HeadMovement/dancecap/work/larissa_kadu_38_mono06/mamma/stature.json MAMMA_POSE_PRIOR=/workspace/HeadMovement/dancecap/work/larissa_kadu_38_mono06/mamma/prior_3db.npz MAMMA_WT_POINTS=/workspace/HeadMovement/dancecap/work/larissa_kadu_38_mono06/mamma/wt_points_s42.npz MAMMA_WT_POINTS_SCALE=window; python -m dancecap mamma fit larissa_kadu_38_mono06 --tag wt1_r3",
+   "timeout_min": 25,
+   "optional": true
+  },
+  {
+   "name": "fit_c3db_r3_w44",
+   "cmd": "k=$(cat /workspace/.dancecap_kill_at 2>/dev/null | tr -dc 0-9); if [ -n \"$k\" ]; then left=$(( k - $(date +%s) )); if [ $left -lt 1800 ]; then echo \"[wt_mamma] fit_c3db_r3_w44 SKIPPED: $(( left / 60 )) min left before the pod's kill switch, 30 min needed (its timeout + pack)\"; exit 75; fi; fi; unset MAMMA_POSE_PRIOR MAMMA_POSE_PRIOR_INIT MAMMA_WT_POINTS MAMMA_WT_POINTS_SCALE MAMMA_WT_POINTS_SIGMA MAMMA_WT_POINTS_MARGIN MAMMA_WT_POINTS_CORR MAMMA_FACING_HINT MAMMA_INIT_BETAS MAMMA_FREEZE_BETAS; export MAMMA_MONO_INIT=/workspace/HeadMovement/dancecap/work/larissa_kadu_38_mono06_w44/mamma/mono_init.npz MAMMA_STATURE=/workspace/HeadMovement/dancecap/work/larissa_kadu_38_mono06_w44/mamma/stature.json MAMMA_POSE_PRIOR=/workspace/HeadMovement/dancecap/work/larissa_kadu_38_mono06_w44/mamma/prior_3db.npz; python -m dancecap mamma fit larissa_kadu_38_mono06_w44 --tag c3db_r3",
+   "timeout_min": 25,
+   "optional": true
+  },
+  {
+   "name": "fit_wt1_r3_w44",
+   "cmd": "k=$(cat /workspace/.dancecap_kill_at 2>/dev/null | tr -dc 0-9); if [ -n \"$k\" ]; then left=$(( k - $(date +%s) )); if [ $left -lt 1800 ]; then echo \"[wt_mamma] fit_wt1_r3_w44 SKIPPED: $(( left / 60 )) min left before the pod's kill switch, 30 min needed (its timeout + pack)\"; exit 75; fi; fi; unset MAMMA_POSE_PRIOR MAMMA_POSE_PRIOR_INIT MAMMA_WT_POINTS MAMMA_WT_POINTS_SCALE MAMMA_WT_POINTS_SIGMA MAMMA_WT_POINTS_MARGIN MAMMA_WT_POINTS_CORR MAMMA_FACING_HINT MAMMA_INIT_BETAS MAMMA_FREEZE_BETAS; export MAMMA_MONO_INIT=/workspace/HeadMovement/dancecap/work/larissa_kadu_38_mono06_w44/mamma/mono_init.npz MAMMA_STATURE=/workspace/HeadMovement/dancecap/work/larissa_kadu_38_mono06_w44/mamma/stature.json MAMMA_POSE_PRIOR=/workspace/HeadMovement/dancecap/work/larissa_kadu_38_mono06_w44/mamma/prior_3db.npz MAMMA_WT_POINTS=/workspace/HeadMovement/dancecap/work/larissa_kadu_38_mono06_w44/mamma/wt_points_s42.npz MAMMA_WT_POINTS_SCALE=window; python -m dancecap mamma fit larissa_kadu_38_mono06_w44 --tag wt1_r3",
+   "timeout_min": 25,
+   "optional": true
+  },
+  {
+   "name": "fit_wt1raw",
+   "cmd": "k=$(cat /workspace/.dancecap_kill_at 2>/dev/null | tr -dc 0-9); if [ -n \"$k\" ]; then left=$(( k - $(date +%s) )); if [ $left -lt 1800 ]; then echo \"[wt_mamma] fit_wt1raw SKIPPED: $(( left / 60 )) min left before the pod's kill switch, 30 min needed (its timeout + pack)\"; exit 75; fi; fi; unset MAMMA_POSE_PRIOR MAMMA_POSE_PRIOR_INIT MAMMA_WT_POINTS MAMMA_WT_POINTS_SCALE MAMMA_WT_POINTS_SIGMA MAMMA_WT_POINTS_MARGIN MAMMA_WT_POINTS_CORR MAMMA_FACING_HINT MAMMA_INIT_BETAS MAMMA_FREEZE_BETAS; export MAMMA_MONO_INIT=/workspace/HeadMovement/dancecap/work/larissa_kadu_38_mono06/mamma/mono_init.npz MAMMA_STATURE=/workspace/HeadMovement/dancecap/work/larissa_kadu_38_mono06/mamma/stature.json MAMMA_POSE_PRIOR=/workspace/HeadMovement/dancecap/work/larissa_kadu_38_mono06/mamma/prior_3db.npz MAMMA_WT_POINTS=/workspace/HeadMovement/dancecap/work/larissa_kadu_38_mono06/mamma/wt_points_s42.npz MAMMA_WT_POINTS_SCALE=none; python -m dancecap mamma fit larissa_kadu_38_mono06 --tag wt1raw",
+   "timeout_min": 25,
+   "optional": true
+  },
+  {
+   "name": "fit_wtonly",
+   "cmd": "k=$(cat /workspace/.dancecap_kill_at 2>/dev/null | tr -dc 0-9); if [ -n \"$k\" ]; then left=$(( k - $(date +%s) )); if [ $left -lt 1800 ]; then echo \"[wt_mamma] fit_wtonly SKIPPED: $(( left / 60 )) min left before the pod's kill switch, 30 min needed (its timeout + pack)\"; exit 75; fi; fi; unset MAMMA_POSE_PRIOR MAMMA_POSE_PRIOR_INIT MAMMA_WT_POINTS MAMMA_WT_POINTS_SCALE MAMMA_WT_POINTS_SIGMA MAMMA_WT_POINTS_MARGIN MAMMA_WT_POINTS_CORR MAMMA_FACING_HINT MAMMA_INIT_BETAS MAMMA_FREEZE_BETAS; export MAMMA_MONO_INIT=/workspace/HeadMovement/dancecap/work/larissa_kadu_38_mono06/mamma/mono_init.npz MAMMA_STATURE=/workspace/HeadMovement/dancecap/work/larissa_kadu_38_mono06/mamma/stature.json MAMMA_WT_POINTS=/workspace/HeadMovement/dancecap/work/larissa_kadu_38_mono06/mamma/wt_points_s42.npz MAMMA_WT_POINTS_SCALE=window; python -m dancecap mamma fit larissa_kadu_38_mono06 --tag wtonly",
+   "timeout_min": 25,
+   "optional": true
+  }
+ ],
+ "outputs": [
+  "dancecap/work/larissa_kadu_38_mono06/mamma/fits/c3db/",
+  "dancecap/work/larissa_kadu_38_mono06/mamma/fits/c3db_r2/",
+  "dancecap/work/larissa_kadu_38_mono06/mamma/fits/c3db_r3/",
+  "dancecap/work/larissa_kadu_38_mono06/mamma/fits/wt1/",
+  "dancecap/work/larissa_kadu_38_mono06/mamma/fits/wt1_r2/",
+  "dancecap/work/larissa_kadu_38_mono06/mamma/fits/wt1_r3/",
+  "dancecap/work/larissa_kadu_38_mono06/mamma/fits/wt1raw/",
+  "dancecap/work/larissa_kadu_38_mono06/mamma/fits/wtonly/",
+  "dancecap/work/larissa_kadu_38_mono06/mamma/fits/wt_smoke/",
+  "dancecap/work/larissa_kadu_38_mono06/mamma/logs/ma_3d_c3db.log",
+  "dancecap/work/larissa_kadu_38_mono06/mamma/logs/ma_3d_c3db_r2.log",
+  "dancecap/work/larissa_kadu_38_mono06/mamma/logs/ma_3d_c3db_r3.log",
+  "dancecap/work/larissa_kadu_38_mono06/mamma/logs/ma_3d_wt1.log",
+  "dancecap/work/larissa_kadu_38_mono06/mamma/logs/ma_3d_wt1_r2.log",
+  "dancecap/work/larissa_kadu_38_mono06/mamma/logs/ma_3d_wt1_r3.log",
+  "dancecap/work/larissa_kadu_38_mono06/mamma/logs/ma_3d_wt1raw.log",
+  "dancecap/work/larissa_kadu_38_mono06/mamma/logs/ma_3d_wtonly.log",
+  "dancecap/work/larissa_kadu_38_mono06/mamma/logs/ma_3d_wt_smoke.log",
+  "dancecap/work/larissa_kadu_38_mono06_w44/mamma/fits/c3db/",
+  "dancecap/work/larissa_kadu_38_mono06_w44/mamma/fits/c3db_r2/",
+  "dancecap/work/larissa_kadu_38_mono06_w44/mamma/fits/c3db_r3/",
+  "dancecap/work/larissa_kadu_38_mono06_w44/mamma/fits/wt1/",
+  "dancecap/work/larissa_kadu_38_mono06_w44/mamma/fits/wt1_r2/",
+  "dancecap/work/larissa_kadu_38_mono06_w44/mamma/fits/wt1_r3/",
+  "dancecap/work/larissa_kadu_38_mono06_w44/mamma/logs/ma_3d_c3db.log",
+  "dancecap/work/larissa_kadu_38_mono06_w44/mamma/logs/ma_3d_c3db_r2.log",
+  "dancecap/work/larissa_kadu_38_mono06_w44/mamma/logs/ma_3d_c3db_r3.log",
+  "dancecap/work/larissa_kadu_38_mono06_w44/mamma/logs/ma_3d_wt1.log",
+  "dancecap/work/larissa_kadu_38_mono06_w44/mamma/logs/ma_3d_wt1_r2.log",
+  "dancecap/work/larissa_kadu_38_mono06_w44/mamma/logs/ma_3d_wt1_r3.log"
+ ],
+ "verify": [
+  "dancecap/work/larissa_kadu_38_mono06/mamma/fits/c3db/fit.json",
+  "dancecap/work/larissa_kadu_38_mono06/mamma/fits/c3db/smplx/lead.npz",
+  "dancecap/work/larissa_kadu_38_mono06/mamma/fits/c3db/smplx/follow.npz",
+  "dancecap/work/larissa_kadu_38_mono06/mamma/fits/c3db_r2/fit.json",
+  "dancecap/work/larissa_kadu_38_mono06/mamma/fits/c3db_r2/smplx/lead.npz",
+  "dancecap/work/larissa_kadu_38_mono06/mamma/fits/c3db_r2/smplx/follow.npz",
+  "dancecap/work/larissa_kadu_38_mono06/mamma/fits/c3db_r3/fit.json",
+  "dancecap/work/larissa_kadu_38_mono06/mamma/fits/c3db_r3/smplx/lead.npz",
+  "dancecap/work/larissa_kadu_38_mono06/mamma/fits/c3db_r3/smplx/follow.npz",
+  "dancecap/work/larissa_kadu_38_mono06/mamma/fits/wt1/fit.json",
+  "dancecap/work/larissa_kadu_38_mono06/mamma/fits/wt1/smplx/lead.npz",
+  "dancecap/work/larissa_kadu_38_mono06/mamma/fits/wt1/smplx/follow.npz",
+  "dancecap/work/larissa_kadu_38_mono06/mamma/fits/wt1_r2/fit.json",
+  "dancecap/work/larissa_kadu_38_mono06/mamma/fits/wt1_r2/smplx/lead.npz",
+  "dancecap/work/larissa_kadu_38_mono06/mamma/fits/wt1_r2/smplx/follow.npz",
+  "dancecap/work/larissa_kadu_38_mono06/mamma/fits/wt1_r3/fit.json",
+  "dancecap/work/larissa_kadu_38_mono06/mamma/fits/wt1_r3/smplx/lead.npz",
+  "dancecap/work/larissa_kadu_38_mono06/mamma/fits/wt1_r3/smplx/follow.npz",
+  "dancecap/work/larissa_kadu_38_mono06_w44/mamma/fits/c3db/fit.json",
+  "dancecap/work/larissa_kadu_38_mono06_w44/mamma/fits/c3db/smplx/lead.npz",
+  "dancecap/work/larissa_kadu_38_mono06_w44/mamma/fits/c3db/smplx/follow.npz",
+  "dancecap/work/larissa_kadu_38_mono06_w44/mamma/fits/c3db_r2/fit.json",
+  "dancecap/work/larissa_kadu_38_mono06_w44/mamma/fits/c3db_r2/smplx/lead.npz",
+  "dancecap/work/larissa_kadu_38_mono06_w44/mamma/fits/c3db_r2/smplx/follow.npz",
+  "dancecap/work/larissa_kadu_38_mono06_w44/mamma/fits/c3db_r3/fit.json",
+  "dancecap/work/larissa_kadu_38_mono06_w44/mamma/fits/c3db_r3/smplx/lead.npz",
+  "dancecap/work/larissa_kadu_38_mono06_w44/mamma/fits/c3db_r3/smplx/follow.npz",
+  "dancecap/work/larissa_kadu_38_mono06_w44/mamma/fits/wt1/fit.json",
+  "dancecap/work/larissa_kadu_38_mono06_w44/mamma/fits/wt1/smplx/lead.npz",
+  "dancecap/work/larissa_kadu_38_mono06_w44/mamma/fits/wt1/smplx/follow.npz",
+  "dancecap/work/larissa_kadu_38_mono06_w44/mamma/fits/wt1_r2/fit.json",
+  "dancecap/work/larissa_kadu_38_mono06_w44/mamma/fits/wt1_r2/smplx/lead.npz",
+  "dancecap/work/larissa_kadu_38_mono06_w44/mamma/fits/wt1_r2/smplx/follow.npz",
+  "dancecap/work/larissa_kadu_38_mono06_w44/mamma/fits/wt1_r3/fit.json",
+  "dancecap/work/larissa_kadu_38_mono06_w44/mamma/fits/wt1_r3/smplx/lead.npz",
+  "dancecap/work/larissa_kadu_38_mono06_w44/mamma/fits/wt1_r3/smplx/follow.npz"
+ ],
+ "after_download": [
+  "python -m dancecap.mono4d.wt_mamma import --session <sid>",
+  "python -m dancecap.mono4d.wt_mamma decide"
+ ],
+ "notes": [
+  "docs/WORLD_TRACING.md 2.2 (pre-registered): World Tracing points as a MAMMA_MONO term (wt_points_loss, mamma-turing utils/mono.py) on the one-phone derived takes; A = 58-62 s (larissa_kadu_38_mono06), B = 44-48 s (larissa_kadu_38_mono06_w44)",
+  "tags: c3db = 3db_w05 re-run (control), wt1 = c3db + wt_points_loss w 1 scale window (primary), wt1raw = scale none, wtonly = fit B + WT (no SAM 3D Body prior); B: c3db, wt1",
+  "2.2 addendum (written before any pose fit): c3db and wt1 run 3 times on both windows; run 1 keeps the pre-registered tag, runs k > 1 are <tag>_r<k> (own fits/ folder, ma_3d log and candidate; the first run's yaml and environment, only --tag differs); decide applies the rule to the first runs (a) and to the medians over the runs (b)",
+  "fits run ONE AFTER ANOTHER (never side by side on one GPU): wt_smoke (wt1 with 2 iterations a stage, crash check, not optional), round 1 of the four decision fits, round 2, round 3, then wt1raw and wtonly; each fit optional, 25 min timeout, and started only if the pod's kill switch leaves 30 min",
+  "max_minutes 172 = 15 fits x 10 min (RTX 4090: 530-555 s a fit, 20261020-101002-batch) + 2 setup + 20 margin; min_vram_gb 24 = the GPU ladder from the RTX 4090",
+  "inputs: World Tracing r91b outputs (CC BY-NC-ND 4.0) reduced to <= 2048 world points per frame per dancer; no multi-view data except phone 06's camera track and sync, as for fit B"
+ ]
+}
