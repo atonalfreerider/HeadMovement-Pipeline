@@ -23,7 +23,11 @@ def client() -> TypeSafeClient:
     if _client is None:
         key = os.environ.get("TYPESAFE_API_KEY")
         if not key:
-            key_file = Path(os.environ.get("TYPESAFE_API_KEY_FILE", Path.home() / "Desktop" / "jev-key.txt"))
+            # the Linux PC keeps API keys in ~/.secrets/api-keys/ (the Windows PC used its Desktop)
+            default = next((p for p in (Path.home() / ".secrets" / "api-keys" / "jev-key.txt",
+                                        Path.home() / "Desktop" / "jev-key.txt") if p.exists()),
+                           Path.home() / ".secrets" / "api-keys" / "jev-key.txt")
+            key_file = Path(os.environ.get("TYPESAFE_API_KEY_FILE", default))
             if not key_file.exists():
                 raise RuntimeError("set TYPESAFE_API_KEY or TYPESAFE_API_KEY_FILE")
             key = key_file.read_text().strip()

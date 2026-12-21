@@ -35,13 +35,17 @@ from __future__ import annotations
 
 import base64
 import io
+import os
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from typesafe_sdk import Noul
 
-MODEL = "jev-latest"
+# Pinned: the thresholds below were calibrated on jev-1.13.0 (MONO4D_NOVEL_VIEWS.md 10.4). On 2026-12-20 the alias
+# jev-latest had moved to jev-1.14.0 (jev-1.16.0 is jev-preview); 1.13.0 is still served and not deprecated. Re-calibrate
+# (judge-calibrate + the 60/60 real-frame set) before moving the pin. DANCECAP_JEV_MODEL overrides it for experiments.
+MODEL = os.environ.get("DANCECAP_JEV_MODEL", "jev-1.13.0")
 IMAGE_HEADERS = {"TypeSafe-Danger-Zone-Images": "true"}
 MAX_SIDE = 1024  # TypeSafe accepts 256-1568 px per side; 1024 keeps tokens down and limbs visible
 THRESHOLDS = {"duplicate_person": 0.45, "broken_anatomy": 0.60, "render_defects": 0.80, "cut_off": 0.6,
