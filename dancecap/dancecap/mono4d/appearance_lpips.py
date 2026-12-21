@@ -33,7 +33,9 @@ SRC = CMP / "lhmpp" / "input"
 OUT = CMP / "lpips_all"
 INPUT = OUT / "input"
 POD_OUT = OUT / "pod_out"
-METHODS = ("avatar", "ags_8phone", "lhmpp_1phone", "lhmpp_8phone", "hybrid_mesh", "hybrid_mesh_shell")
+METHODS = ("avatar", "ags_8phone", "lhmpp_1phone", "lhmpp_8phone", "hybrid_mesh", "hybrid_mesh_shell",
+           # World Tracing benchmark (2026-12-20, mono4d/wt_4dgs.py; a missing render is skipped by pack)
+           "lhmpp_1phone_mono", "wt_4dgs_canon", "wt_4dgs_copy")
 ROLES = ("lead", "follow")
 PID = {"lead": "01", "follow": "02"}
 UNSEEN_CAM03 = ("i0_c03", "i2_c03", "i4_c03", "i5_c03")

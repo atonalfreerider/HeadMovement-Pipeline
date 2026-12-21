@@ -12,6 +12,10 @@ Methods (columns, in this order; a missing render is a labelled grey tile, never
     lhmpp_8phone       LHM++ Gaussian avatars from 16 crops of all 8 phones
     hybrid_mesh        the shipped skinned mesh with a texture baked from lhmpp_1phone
     hybrid_mesh_shell  the same with the mesh pushed out by LHM++'s clothes / hair offsets
+    lhmpp_1phone_mono  lhmpp_1phone's avatars posed by the ONE-PHONE fit (World Tracing benchmark, mono4d/wt_4dgs.py)
+    wt_4dgs_canon      World Tracing 4D Gaussian splat, hidden layers coloured per SMPL-X vertex (mono4d/wt_4dgs.py)
+    wt_4dgs_copy       the same, hidden layers take the visible pixel's colour
+    (the last three render only the 18 real views; status: phone 06 = their input phone)
 
 Outputs (compare/): sheet_<instant>.jpg (rows = real phones 03 / 02 / 06, columns = real | methods, the spec's crop
 for every column, renders on neutral grey, a tag per tile saying whether that camera / frame was in the method's
@@ -54,11 +58,26 @@ METHODS = {
                     "what": "shipped mesh + LHM++-baked texture", "kind": "mesh", "note": HYBRID_CAPTION},
     "hybrid_mesh_shell": {"title": "Hybrid mesh + shell", "built": "1 phone (06) via LHM++",
                           "what": "mesh pushed out by LHM++ clothes/hair", "kind": "mesh", "note": HYBRID_CAPTION},
+    # World Tracing track (2026-12-20, docs/WORLD_TRACING.md 2.3; renders by mono4d/wt_4dgs.py + splat_render.py)
+    "lhmpp_1phone_mono": {"title": "LHM++ splats", "built": "1 phone (06), 8 crops",
+                          "what": "3D Gaussians, feed-forward", "kind": "splat",
+                          "note": "posed with the ONE-PHONE fit (3db_w05); local LBS + splat_render"},
+    "wt_4dgs_canon": {"title": "World Tracing 4DGS", "built": "1 phone (06), every frame",
+                      "what": "per-frame 3D Gaussians from WT's layered points", "kind": "splat",
+                      "note": "hidden layers coloured from the one-phone fit's per-vertex colours"},
+    "wt_4dgs_copy": {"title": "World Tracing 4DGS (copy)", "built": "1 phone (06), every frame",
+                     "what": "per-frame 3D Gaussians from WT's layered points", "kind": "splat",
+                     "note": "hidden layers take the visible pixel's colour"},
 }
 ORDER = tuple(METHODS)
 SHORT = {"avatar": "CURRENT avatar", "ags_8phone": "AGS 8-phone", "lhmpp_1phone": "LHM++ 1-phone",
-         "lhmpp_8phone": "LHM++ 8-phone", "hybrid_mesh": "Hybrid mesh", "hybrid_mesh_shell": "Hybrid mesh + shell"}
+         "lhmpp_8phone": "LHM++ 8-phone", "hybrid_mesh": "Hybrid mesh", "hybrid_mesh_shell": "Hybrid mesh + shell",
+         "lhmpp_1phone_mono": "LHM++ 1-phone, 1-phone pose", "wt_4dgs_canon": "WT 4DGS canon",
+         "wt_4dgs_copy": "WT 4DGS copy"}
+# SPLATS = the candidates of the phone-03 video's splat (pick_best): only methods with clip renders (clip_cam03/).
+# lhmpp_1phone_mono / wt_4dgs_* render the 18 real views only, so they are not candidates (review 2026-12-20).
 SPLATS = ("ags_8phone", "lhmpp_1phone", "lhmpp_8phone")
+WT_METHODS = ("wt_4dgs_canon", "wt_4dgs_copy")
 HYBRIDS = ("hybrid_mesh", "hybrid_mesh_shell")
 LEVEL_COL = {0: (30, 140, 55), 1: (205, 125, 0), 2: (185, 35, 35)}
 LEGEND = ("tags: green = held out for that method; amber = that phone was in its training data (other frames); "
@@ -89,7 +108,7 @@ class Ctx:
         self.inst = {x["id"]: x for x in self.spec["instants"]}
         self.k0 = int(self.spec["clip"]["k"][0])
         self.lh_seen = {m: {r["id"]: r["seen_by_this"] for r in ((self.man[m] or {}).get("files") or {}).get("real", [])}
-                        for m in ("lhmpp_1phone", "lhmpp_8phone")}
+                        for m in ("lhmpp_1phone", "lhmpp_8phone", "lhmpp_1phone_mono") + WT_METHODS}
         self._photos: dict = {}
         self.jev_photo, self.jev_wins, self.jev_q = {}, {}, {}
         jp = self.cmp / "jev.json"
@@ -162,8 +181,11 @@ class Ctx:
             if a.startswith("test_cam"):
                 return 0, "held out"
             return 1, a[:24]
-        src = "lhmpp_1phone" if m in HYBRIDS else m
-        s = self.lh_seen.get(src, {}).get(vid)
+        # hybrids and the one-phone-posed LHM++ use lhmpp_1phone's avatars (same input crops)
+        src = "lhmpp_1phone" if m in HYBRIDS or m == "lhmpp_1phone_mono" else m
+        s = self.lh_seen.get(m, {}).get(vid) or self.lh_seen.get(src, {}).get(vid)
+        if s is None and m in WT_METHODS:   # World Tracing ran on phone 06 (every frame of its window is an input)
+            return (2, "input frame (WT window)") if self.real[vid]["cam"] == "06" else (0, "held out")
         if s is None:
             return 1, "unknown"
         if s["exact_frame_input_for"]:
