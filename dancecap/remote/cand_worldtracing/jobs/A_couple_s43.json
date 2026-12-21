@@ -1,0 +1,60 @@
+{
+ "schema": "dancecap.pod_job/1",
+ "name": "cand_worldtracing_A_couple_s43",
+ "take": "larissa_kadu_38",
+ "max_minutes": 45,
+ "needs": [],
+ "base": false,
+ "min_vram_gb": 80,
+ "inputs": [
+  "dancecap/work/larissa_kadu_38/mono4d/worldtracing/input/"
+ ],
+ "exclude": [
+  "dancecap/work/runpod/pywheels",
+  "dancecap/work/runpod/wheelhouse",
+  "mamma-turing"
+ ],
+ "secrets": {
+  "HF_TOKEN": "~/.secrets/api-keys/sam3d-body-key-hf.txt"
+ },
+ "env": {
+  "WT_ROOT": "/workspace/wt_cand",
+  "WT_REPO": "https://github.com/haoz19/world-tracing.git",
+  "WT_COMMIT": "aa387688f759a3527cd93405b7fb24ef6c910d6c",
+  "WT_HF_REPO": "haoz19/dynamic-model-v2",
+  "WT_HF_REV": "655f1865943911a37a7ce3f3417d7f70f2de0bdf",
+  "WT_HF_FILE": "model.pt",
+  "WT_HF_SIZE": "7799056428",
+  "WT_CONFIG": "r91b",
+  "HF_HOME": "/workspace/wt_cand/hf_home",
+  "UV_LINK_MODE": "hardlink",
+  "TQDM_DISABLE": "1",
+  "HF_HUB_DISABLE_PROGRESS_BARS": "1",
+  "HF_HUB_ENABLE_HF_TRANSFER": "0",
+  "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True"
+ },
+ "commands": [
+  {
+   "name": "install",
+   "timeout_min": 35,
+   "cmd": "bash remote/cand_worldtracing/install.sh"
+  },
+  {
+   "name": "wt_A_couple_s43",
+   "timeout_min": 45,
+   "cmd": "/workspace/wt_cand/venv/bin/python remote/cand_worldtracing/wt_pod.py run --input work/larissa_kadu_38/mono4d/worldtracing/input --out work/larissa_kadu_38/mono4d/worldtracing/pod_out --ckpt /workspace/wt_cand/ckpt/model.pt --variant A_couple_s43"
+  }
+ ],
+ "outputs": [
+  "dancecap/work/larissa_kadu_38/mono4d/worldtracing/pod_out/wt_A_couple_s43.npz"
+ ],
+ "verify": [
+  "dancecap/work/larissa_kadu_38/mono4d/worldtracing/pod_out/wt_A_couple_s43.npz"
+ ],
+ "after_download": [
+  "python -m dancecap.mono4d.cand_worldtracing status"
+ ],
+ "notes": [
+  "World Tracing r91b (CC BY-NC-ND 4.0, public gated weights downloaded on the pod at a pinned revision) on phone 06 of larissa_kadu_38, variant A_couple_s43 (windows A 58-62 s, B 44-48 s; couple / lead / follow alpha). Weights stay on the pod; the dancers' frames go to our own pod only."
+ ]
+}
