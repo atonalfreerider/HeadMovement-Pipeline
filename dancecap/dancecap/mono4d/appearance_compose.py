@@ -75,7 +75,8 @@ SHORT = {"avatar": "CURRENT avatar", "ags_8phone": "AGS 8-phone", "lhmpp_1phone"
          "lhmpp_1phone_mono": "LHM++ 1-phone, 1-phone pose", "wt_4dgs_canon": "WT 4DGS canon",
          "wt_4dgs_copy": "WT 4DGS copy"}
 # SPLATS = the candidates of the phone-03 video's splat (pick_best): only methods with clip renders (clip_cam03/).
-# lhmpp_1phone_mono / wt_4dgs_* render the 18 real views only, so they are not candidates (review 2026-12-20).
+# lhmpp_1phone_mono / wt_4dgs_* render only the still views (views.json + the extra held-out phones), no clip, so they are
+# not candidates (review 2026-12-20).
 SPLATS = ("ags_8phone", "lhmpp_1phone", "lhmpp_8phone")
 WT_METHODS = ("wt_4dgs_canon", "wt_4dgs_copy")
 HYBRIDS = ("hybrid_mesh", "hybrid_mesh_shell")

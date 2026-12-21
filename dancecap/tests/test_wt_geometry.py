@@ -244,6 +244,7 @@ def test_perfect_wt_scores_zero_end_to_end(fake_sub, tmp_path):
     assert rep["role_xcheck"]["agree_frac"] > 0.9
     out = tmp_path / "A_couple_s42"
     assert (out / "metrics.json").exists() and (out / "sheet.jpg").stat().st_size > 10_000
+    (out / "sheet.jpg").unlink()   # it shows real frames of the dancers: never leave it in pytest's temp folder
     assert "WT A_couple_s42 (fake)" in (out / "metrics.md").read_text()
     res = G.compare(["A_couple_s42"], pod_out=WR.POD_OUT_FAKE, root=tmp_path)
     assert res["rows"][0]["l0_med_mm"] < 2
